@@ -1,0 +1,63 @@
+{
+  "openlist": {
+    "url": "http://127.0.0.1:5244",
+    "username": "admin",
+    "password": "CHANGE_ME",
+    "rootPaths": [
+      "/115网盘/国产"
+    ],
+    "requestTimeoutSeconds": 35,
+    "minRequestIntervalMs": 1000
+  },
+  "scan": {
+    "depth": 3,
+    "delayMs": 1000,
+    "incremental": true,
+    "scanIntervalHours": 24
+  },
+  "delete": {
+    "enabled": false,
+    "batchSize": 5,
+    "pauseSeconds": 15,
+    "jitterSeconds": 5,
+    "maxItemsPerRun": 30,
+    "maxItemsPerHour": 60,
+    "maxItemsPerDay": 200,
+    "activeHours": [
+      "02:00-06:00"
+    ],
+    "maxRequestsPerHour": 80,
+    "maxAttempts": 5
+  },
+  "safety": {
+    "requireSnapshotBeforeDelete": true,
+    "protectPhotoSets": true,
+    "fakeShellMaxSmallVideos": 1,
+    "protectDirNames": [
+      "V",
+      "P",
+      "T",
+      "照片",
+      "图片",
+      "视频",
+      "相册",
+      "图集"
+    ],
+    "mainVideoMinMb": 100,
+    "maxPromoVideoSizeMb": 55,
+    "photoSetMinCount": 5,
+    "photoSetMinTotalMb": 20,
+    "singleImageProtectMb": 2,
+    "cleanScatterFolders": true,
+    "scatterMinFileCount": 5,
+    "scatterMaxFileSizeMb": 55,
+    "scatterAggressive": false,
+    "scatterProtectSequentialImages": true,
+    "deleteAllSmallFolders": true,
+    "allSmallFolderMaxMb": 50,
+    "allSmallFolderMinFiles": 1,
+    "keywordsFile": "keywords.txt",
+    "extensionsFile": "extensions.txt",
+    "snapshotMinAgeMinutes": 10
+  }
+}

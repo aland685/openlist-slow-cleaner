@@ -1,0 +1,18 @@
+# 运行时数据与凭据（不要提交 config.json / 索引 / 队列 / 日志）
+data/*
+!data/config.example.json
+!data/keywords.txt
+!data/extensions.txt
+
+# 构建产物
+**/bin/
+**/obj/
+dist/
+publish/
+
+# 杂项
+*.user
+*.log
+.vs/
+.vscode/
+.idea/

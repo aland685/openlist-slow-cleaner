@@ -1,0 +1,26 @@
+name: openlist-docker
+
+services:
+  openlist-cleaner:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: openlist-adult-cleaner:latest
+    container_name: openlist-cleaner
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+      - OPENLIST_DATA=/data
+      - OPENLIST_CONFIG=/data/config.json
+      # OpenList 地址 / 账号 / 密码 / 根路径请在网页面板「设置」里填写。
+      # 不要在这里设置 OPENLIST_URL / OPENLIST_USERNAME / OPENLIST_PASSWORD /
+      # OPENLIST_ROOT_PATHS，环境变量会覆盖面板保存的配置。
+    volumes:
+      - ./data:/data
+    ports:
+      - "8080:8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+# 先复制项目文件，利用 Docker 层缓存恢复依赖
+COPY src/OpenList.Core/OpenList.Core.csproj src/OpenList.Core/
+COPY src/OpenList.Web/OpenList.Web.csproj src/OpenList.Web/
+RUN dotnet restore src/OpenList.Web/OpenList.Web.csproj
+
+COPY src/ src/
+RUN dotnet publish src/OpenList.Web/OpenList.Web.csproj \
+    -c Release -o /app /p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+
+WORKDIR /app
+COPY --from=build /app .
+
+ENV ASPNETCORE_URLS=http://+:8080 \
+    OPENLIST_DATA=/data \
+    OPENLIST_CONFIG=/data/config.json \
+    TZ=Asia/Shanghai \
+    DOTNET_RUNNING_IN_CONTAINER=true
+
+RUN mkdir -p /data
+VOLUME ["/data"]
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1
+
+ENTRYPOINT ["dotnet", "OpenList.Web.dll"]

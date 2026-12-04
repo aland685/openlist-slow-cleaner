@@ -1,0 +1,339 @@
+# OpenList Adult Cleaner — Docker/NAS 慢速删除版
+
+按 `DOCKER_MODE_BLUEPRINT.md` 实现的可常驻 Docker 服务：**先快照、再生成队列、最后低频慢速删除**。  
+默认 `delete.enabled=false`，第一次启动只会扫描和建队列，不会删除任何文件。
+
+- 运行平台：Docker / NAS，支持 `linux/amd64` 与 `linux/arm64`
+- 常驻方式：`restart: unless-stopped`
+- 状态面板：`http://<NAS-IP>:8080`
+- 持久化目录：`./data`（配置、索引、队列、状态、日志、审计）
+
+---
+
+## 1. 快速开始
+
+```bash
+# 1. 启动（本仓库已构建过镜像时可直接启动）
+docker compose up -d
+
+# 首次构建镜像：
+# docker compose up -d --build
+
+# 2. 打开面板
+# http://NAS_IP:8080
+
+# 3. 点右上角「设置」，按标签页填写：
+#    连接：OpenList 地址、用户名、密码、根路径
+#    扫描：深度 / 每目录延迟 / 扫描间隔
+#    识别阈值：广告视频体积、正片体积、图集保护、假套壳、碎文件目录等
+#    删除策略：开关、批大小、批间暂停、抖动、上限、执行时段
+#    关键词与名单：广告关键词、手动广告目录、保护目录
+#    点「测试连接」确认能登录，再「保存并应用」
+```
+
+保存后会写回 `data/config.json` 并立即生效，不需要重启容器。
+改识别阈值或关键词后只重算队列，不会重新扫盘。
+首次运行只会扫描并生成队列，`delete.enabled=false` 时不会删除任何文件。
+
+首次启动流程：
+
+```text
+SNAPSHOT（只读扫描） -> REVIEW（生成 queue.json） -> IDLE
+```
+
+确认队列没有误判后，把 `data/config.json` 里的：
+
+```json
+"delete": { "enabled": true }
+```
+
+改为 `true`，然后：
+
+```bash
+docker compose restart openlist-cleaner
+```
+
+> 首次扫描后至少等待 `safety.snapshotMinAgeMinutes`（默认 10 分钟）才允许删除，
+> 这是为了满足“没有快照 / 首次扫描不允许直接删除”的安全要求。
+
+### 使用环境变量配置（可选，会覆盖面板设置）
+
+> 注意：这些环境变量优先级高于 `config.json`。如果设置了，网页面板里保存的
+> 地址/账号/密码/根路径在重启后会被环境变量覆盖。推荐直接用面板「设置」。
+
+```yaml
+environment:
+  - TZ=Asia/Shanghai
+  - OPENLIST_URL=http://192.168.0.30:33441
+  - OPENLIST_USERNAME=admin888
+  - OPENLIST_PASSWORD=your-password
+  - OPENLIST_ROOT_PATHS=/115网盘/国产
+  - OPENLIST_DELETE_ENABLED=false
+  - OPENLIST_ACTIVE_HOURS=02:00-06:00
+  - OPENLIST_MAX_ITEMS_PER_DAY=200
+  - OPENLIST_BATCH_SIZE=5
+```
+
+环境变量会覆盖 `config.json` 中的同名字段。
+
+---
+
+## 2. 目录结构
+
+```text
+OpenList-Docker/
+├── src/
+│   ├── OpenList.Core/          # API、规则、索引、队列、调度、风控、日志
+│   ├── OpenList.Web/           # ASP.NET Core Minimal API + 状态面板
+│   └── OpenList.Worker/        # 无 Web 的纯控制台版本（可选）
+├── docker/
+│   ├── Dockerfile
+│   ├── Dockerfile.prebuilt    # 可选：使用本地 publish 产物构建
+│   └── docker-compose.yml      # 在 docker/ 目录下执行的副本
+├── docker-compose.yml          # 推荐：在项目根目录执行
+├── data/
+│   ├── config.json             # 运行配置（密码明文，注意权限）
+│   ├── config.example.json
+│   ├── keywords.txt            # 广告关键词
+│   ├── extensions.txt          # 待清理扩展名
+│   ├── index.json              # 扫描快照（运行时生成/更新）
+│   ├── queue.json              # 待删队列
+│   ├── state.json              # 冷却、日/小时计数、暂停状态
+│   ├── journal.jsonl           # 审计日志
+│   ├── manual.json             # 手动广告/保护名单
+│   └── logs/openlist.log       # 运行日志
+└── README.md
+```
+
+---
+
+## 3. 删除节奏
+
+`data/config.json` 的 `delete` 段：
+
+| 字段 | 默认 | 说明 |
+|---|---:|---|
+| `enabled` | `false` | 总删除开关，默认只读 |
+| `batchSize` | `5` | 每个 `fs/remove` 请求最多删几项（同一父目录） |
+| `pauseSeconds` | `15` | 批次之间最少等待 |
+| `jitterSeconds` | `5` | 在等待上叠加 `0~5s` 随机抖动 |
+| `maxItemsPerRun` | `30` | 一次进程生命周期内最多删多少项 |
+| `maxItemsPerHour` | `60` | 跨周期每小时上限 |
+| `maxItemsPerDay` | `200` | 跨周期每天上限 |
+| `activeHours` | `02:00-06:00` | 只在该时段执行；空数组表示全天 |
+| `maxRequestsPerHour` | `80` | 每小时写请求上限 |
+
+执行逻辑：
+
+```text
+while pending:
+    if 不在时段 / 暂停 / 冷却中 / 达到上限: 等待
+    取同一父目录下最多 batchSize 项
+    POST /api/fs/remove
+    写 journal、更新 queue、驱逐 index
+    sleep pauseSeconds + random(0..jitterSeconds)
+```
+
+文件夹算 **1 项**，由网盘一次性删除；删除父目录后，队列中的子项会自动标记为
+`done (随父目录删除)`，不会重复发请求。
+
+---
+
+## 4. 安全规则
+
+- 没有快照不删除；首次扫描不立即删除。
+- `>=100MB` 视频视为正片，绝不因为文件名命中广告词而删除。
+- 图集保护：同目录 `>=5` 张非刮削图片且总量 `>=20MB` 时，不整夹删除。
+- 单张 `>=2MB` 图片、与主视频/文件夹同名的预览图保护。
+- 字幕、NFO、海报、音轨、预告/花絮默认保护。
+- `V` / `P` / `T` / `照片` / `图片` / `视频` / `相册` / `图集` 目录不整夹删除。
+- 虚假样片目录：小视频数量 `<=1` 且存在广告特征才考虑整夹删除。
+- 小文件目录：整棵子树所有文件都小于 `allSmallFolderMaxMb`（默认 50MB）时，整夹删除；不看广告关键词，也不保留图集/目录名豁免。
+- 推广目录：整夹删除前若快照没有内容记录，会在线列一次目录，确认无正片后才进入 `pending`。
+- 冷却持久化：`state.json` 重启后仍生效。
+- 所有请求串行，最小间隔由 `openlist.minRequestIntervalMs` 控制。
+
+遇到以下情况立即停止并冷却：
+
+| 情况 | 冷却 |
+|---|---|
+| API `990019` | 5~30 分钟软冷却，连续命中逐步升级 |
+| HTTP 429 / 明确限流 | 30 分钟 |
+| HTTP 405/403/451、`blocked`、`访问已达上限` | 6 小时 |
+| 网络超时 | 不算风控，只做短退避重试 |
+
+---
+
+## 5. 面板与 API
+
+面板：`GET /`
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/health` | 健康检查 |
+| `GET /api/status` | 阶段、队列、今日/小时计数、冷却、日志 |
+| `GET /api/queue?status=pending&limit=200` | 队列 |
+| `POST /api/pause` | 暂停 |
+| `POST /api/resume` | 继续 |
+| `POST /api/scan` | 立即扫描（扫描/复核完成后才继续删除） |
+| `POST /api/cooldown/clear` | 清除冷却并重新扫描 |
+| `POST /api/queue/retry` | 把 failed 项重置为 pending |
+| `GET /api/config` | 当前配置（密码打码） |
+| `POST /api/config/test` | 用表单参数测试 OpenList 登录 |
+| `POST /api/config` | 保存配置并热生效（写回 config.json、重新登录、按需重扫） |
+| `GET /api/keywords` / `POST /api/keywords` | 读取/保存广告关键词（保存后立即重载并重算队列） |
+| `GET /api/manual` / `POST /api/manual` | 手动广告名单 / 保护目录 |
+| `GET /api/fs/browse?path=` | 从现有快照浏览文件夹（不访问网盘） |
+| `POST /api/review` | 用现有快照重算队列，不重新扫盘 |
+| `POST /api/queue/skip` | 把队列中某一项标记为忽略 |
+| `GET /api/logs?limit=100` | 最近日志 |
+
+---
+
+## 6. 数据文件与断点恢复
+
+- `index.json`：扫描快照。进程重启后保留。
+- `queue.json`：`pending / pending_review / done / failed / skipped`。
+- `state.json`：冷却、暂停、日/小时计数。
+- `journal.jsonl`：每行一条删除审计，8MB 自动轮转。
+- `manual.json`：手动标记为广告 / 保护的目录，保存后立即重算队列。
+- `logs/openlist.log`：运行日志，8MB 自动轮转。
+
+进程重启后：
+
+- 队列不丢；
+- 已完成项不会重复删；
+- 未完成项按 `nextAt` 和退避继续；
+- 冷却仍然生效，不会立即重试。
+
+---
+
+## 7. 构建多架构镜像
+
+x86_64 NAS 本机直接：
+
+```bash
+docker build -t openlist-adult-cleaner:latest .
+```
+
+ARM64 / 同时构建两种架构：
+
+```bash
+docker buildx create --use --name openlist-builder
+
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -t yourname/openlist-adult-cleaner:latest \
+  --push .
+```
+
+Dockerfile 使用 `mcr.microsoft.com/dotnet/sdk:8.0` 和
+`mcr.microsoft.com/dotnet/aspnet:8.0`，两者均为多架构镜像。
+
+### 7.1 离线/预构建方式
+
+本机已构建的 amd64 镜像已导出到：
+
+```text
+dist/openlist-adult-cleaner-linux-amd64.tar
+dist/SHA256SUMS.txt
+```
+
+复制到 NAS 后直接加载：
+
+```bash
+docker load -i openlist-adult-cleaner-linux-amd64.tar
+docker run -d --name openlist-cleaner --restart unless-stopped \
+  -p 8080:8080 -v /path/to/data:/data \
+  openlist-adult-cleaner:latest
+```
+
+网络无法访问 MCR 时，也可以先发布再只拉取较小的 aspnet 运行时镜像：
+
+```bash
+dotnet publish src/OpenList.Web/OpenList.Web.csproj -c Release -o publish
+docker build -f docker/Dockerfile.prebuilt publish -t openlist-adult-cleaner:latest .
+```
+
+`Dockerfile.prebuilt` 只负责把已发布文件放进运行时镜像，不包含 SDK。
+
+---
+
+## 8. 可选：纯 Worker 版本
+
+不需要 Web 面板时：
+
+```bash
+dotnet run --project src/OpenList.Worker/OpenList.Worker.csproj
+```
+
+它与 Web 版本共用同一套 Core 规则和数据文件。**不要同时运行两个实例扫同一个网盘。**
+
+---
+
+## 9. 真机上线建议
+
+1. 先保持 `delete.enabled=false` 跑 24 小时，只看日志和面板队列。
+2. 检查 `queue.json` 中是否有误判；必要时调整 `keywords.txt`、`extensions.txt`、`safety`。
+3. 选一个小目录，把 `batchSize` 调到 `3`、`pauseSeconds` 调到 `30`，开启删除观察。
+4. 稳定后再恢复 `batchSize=5` 并扩大根路径。
+5. 不要与 Windows 版同时扫描同一个网盘。
+
+---
+
+## 10. 验收对照
+
+- [x] 首次运行只建快照，不删除
+- [x] 每批不超过 `batchSize`
+- [x] 批间等待不小于 `pauseSeconds`（另加随机抖动）
+- [x] 达到 `maxItemsPerDay` 自动停止到次日
+- [x] 429/405/990019 进入冷却，重启仍生效
+- [x] 进程重启后队列不丢、不重复删
+- [x] 图集、短视频合集、V/P/T 不被整夹删除
+- [x] amd64 / arm64 同一 Dockerfile
+- [x] 日志包含批次、路径、结果、耗时
+
+---
+
+## 11. 本地 Mock 验证
+
+仓库自带一个极简 OpenList Mock，可以在不接触真实网盘的情况下验证扫描、队列、删除、冷却：
+
+```bash
+# 1. 启动 Mock（默认 127.0.0.1:18090）
+python3 tests/mock_openlist.py
+
+# 2. 准备测试配置：把 data/config.json 的 url 改为 http://127.0.0.1:18090
+#    openlist.username/password 填任意非空值
+#    openlist.rootPaths 改为 ["/115网盘/国产"]
+#    delete.enabled=false，activeHours=[]，snapshotMinAgeMinutes=0
+
+# 3. 启动容器（Linux 下用 host 网络方便访问 Mock）
+docker run -d --name openlist-test --network host \
+  -v "$PWD/data:/data" openlist-adult-cleaner:latest
+
+# 4. 看队列：应包含广告文件、推广子目录、假套壳目录、空目录，
+#    且不包含图集目录/正常影片A/正常影片B 的正片
+curl http://127.0.0.1:8080/api/queue?limit=50
+
+# 5. 把 delete.enabled 改为 true 后重启容器，观察删除日志
+docker restart openlist-test
+docker logs -f openlist-test
+```
+
+验证风控冷却：
+
+```bash
+MOCK_RISK=1 python3 tests/mock_openlist.py
+# 重新扫描并尝试删除，应出现 990019 软冷却；
+# 重启容器后冷却仍然存在。
+```
+
+---
+
+## 12. 注意
+
+- `config.json` 中密码为明文。请限制 `data/` 目录权限，不要把配置提交到公开仓库。
+- 面板默认没有登录认证，建议只在内网访问，或用反向代理加认证。
+- 默认 `activeHours` 为凌晨 `02:00-06:00`；如需全天执行，把数组设为 `[]`。
+- 默认根路径是 `/115网盘/国产`，请按自己的网盘结构调整。
