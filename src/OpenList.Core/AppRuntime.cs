@@ -132,6 +132,20 @@ public sealed class AppRuntime : IDisposable
         }
     }
 
+    /// <summary>更新压缩包体积上限，重载扩展名规则并重算队列。</summary>
+    public void SetArchiveLimit(long maxMb)
+    {
+        lock (_configSync)
+        {
+            Config.Safety.ArchiveMaxFileSizeMb = maxMb;
+            Config.Normalize();
+            ConfigStore.Save(Paths, Config);
+            Rules.Reload();
+            Logger.Info($"压缩包体积上限已更新: {Config.Safety.ArchiveMaxFileSizeMb}MB");
+            Status.RequestReview();
+        }
+    }
+
     public string KeywordsPath => ResolveDataFile(Config.Safety.KeywordsFile, "keywords.txt");
 
     public string ExtensionsPath => ResolveDataFile(Config.Safety.ExtensionsFile, "extensions.txt");

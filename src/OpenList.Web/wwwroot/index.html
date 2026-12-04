@@ -186,6 +186,16 @@ tbody tr:hover{background:rgba(22,33,47,.55)}
 .result{font-size:12px;color:var(--muted);max-width:420px;word-break:break-all}
 .result.ok{color:var(--teal)}
 .result.bad{color:var(--red)}
+.ext-list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;max-height:320px;overflow:auto}
+.ext-row{display:grid;grid-template-columns:104px 100px minmax(0,1fr) 32px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid rgba(29,43,60,.55)}
+.ext-row:last-child{border-bottom:none}
+.ext-row select,.ext-row input{height:32px;padding:0 8px;border-radius:7px;border:1px solid var(--line-2);background:#0a1018;color:var(--text);font-size:12px;outline:none;width:100%}
+.ext-row .ext-name{font:12px var(--mono);color:#c9d7e6}
+.ext-row .icon-btn{width:30px;height:30px;font-size:16px}
+details.recreate{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#0a1018}
+details.recreate summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+details.recreate p{color:var(--dim);font-size:12px;line-height:1.6}
+.cmd{background:#070c12;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:12px var(--mono);color:#c9d7e6;overflow:auto;user-select:all;margin:6px 0 0}
 
 /* ---------- browse ---------- */
 .dialog.browse{width:min(720px,100%)}
@@ -412,7 +422,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
 <div id="settingsOverlay" class="overlay hidden">
   <div class="dialog settings">
     <div class="dialog-head">
-      <div><h2>设置</h2><p>修改后立即生效，不会重启服务</p></div>
+      <div><h2>设置 <span class="chip ok">即时生效</span></h2><p>修改后立即生效，不会重启服务</p></div>
       <button class="icon-btn" onclick="closeSettings()" aria-label="关闭">×</button>
     </div>
     <div class="settings-body">
@@ -422,6 +432,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
         <button class="settings-tab" data-tab="rules" onclick="switchTab('rules')">识别阈值</button>
         <button class="settings-tab" data-tab="del" onclick="switchTab('del')">删除策略</button>
         <button class="settings-tab" data-tab="lists" onclick="switchTab('lists')">关键词与名单</button>
+        <button class="settings-tab" data-tab="ext" onclick="switchTab('ext')">扩展名</button>
         <button class="settings-tab" data-tab="security" onclick="switchTab('security')">安全</button>
       </nav>
       <div class="settings-content">
@@ -552,6 +563,30 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
           </div>
         </div>
 
+        <div class="pane" id="pane-ext">
+          <div class="form-section">
+            <h3>扩展名规则 <span class="chip" id="extCount">-</span></h3>
+            <p>删除：命中就进队列；不处理：保留；保护：任何情况下都不删（包括文件名命中广告词）。</p>
+            <div id="extList" class="ext-list"></div>
+            <div class="grid-3">
+              <div class="field"><label>新增扩展名</label><input id="extNew" placeholder=".zip"></div>
+              <div class="field"><label>说明</label><input id="extNewNote" placeholder="可选"></div>
+              <div class="field" style="justify-content:flex-end"><button class="btn" onclick="addExtension()">添加</button></div>
+            </div>
+          </div>
+          <div class="form-section">
+            <h3>压缩包体积上限</h3>
+            <div class="grid-2">
+              <div class="field"><label>最大体积（MB，0 表示不限制）</label><input id="extArchiveMax" type="number" min="0"></div>
+            </div>
+            <p>只影响靠扩展名命中的 .zip/.rar/.7z 等；文件名命中广告词的压缩包仍然会删。</p>
+            <div class="panel-tools">
+              <button class="btn primary" onclick="saveExtensions()">保存扩展名规则</button>
+            </div>
+            <div id="extResult" class="result"></div>
+          </div>
+        </div>
+
         <div class="pane" id="pane-security">
           <div class="form-section">
             <h3>当前会话</h3>
@@ -573,6 +608,24 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
               <button class="btn ghost" onclick="logout()">退出登录</button>
             </div>
             <div id="secResult" class="result"></div>
+          </div>
+          <div class="form-section">
+            <h3>系统</h3>
+            <div class="grid-3">
+              <div class="field"><label>端口</label><input id="sysPort" readonly></div>
+              <div class="field"><label>运行用户</label><input id="sysUid" readonly></div>
+              <div class="field"><label>时区</label><input id="sysTz" readonly></div>
+              <div class="field"><label>版本</label><input id="sysVersion" readonly></div>
+            </div>
+            <div class="panel-tools">
+              <button class="btn danger" id="restartBtn" onclick="restartService()">重启服务</button>
+            </div>
+            <p>重启会中断当前删除批次；队列、索引和计数已持久化，重启后继续。</p>
+            <details class="recreate">
+              <summary>哪些修改需要重建容器</summary>
+              <p>端口映射、OPENLIST_BIND、TZ、OPENLIST_UID/GID、OPENLIST_AUTH_ENABLED 和镜像更新需要重建容器，进程重启不会生效。</p>
+              <pre class="cmd">docker compose up -d --force-recreate</pre>
+            </details>
           </div>
         </div>
 
@@ -623,6 +676,13 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
       <button class="btn ghost" onclick="resolveConfirm(false)">取消</button>
       <button id="confirmOk" class="btn danger" onclick="resolveConfirm(true)">确定</button>
     </div>
+  </div>
+</div>
+
+<div id="restartOverlay" class="overlay hidden" style="z-index:90">
+  <div class="dialog confirm">
+    <div class="dialog-head"><div><h2>正在重启服务</h2></div></div>
+    <div class="confirm-body" id="restartMsg">等待服务恢复…</div>
   </div>
 </div>
 
@@ -847,6 +907,7 @@ function renderLogs(lines){
 let queueOpen = false;
 let queueLimit = 20;
 let queueStatus = '';
+let extensionRules = [];
 
 function toggleQueue(){
   queueOpen = !queueOpen;
@@ -971,6 +1032,26 @@ async function openSettings(){
       $('secState').value = me.authEnabled ? '已启用' : '未启用';
     }catch(e){ /* 忽略 */ }
 
+    try{
+      const ext = await api('/api/extensions');
+      extensionRules = ext.rules || [];
+      $('extArchiveMax').value = ext.archiveMaxFileSizeMb;
+      renderExtensions();
+    }catch(e){
+      $('extResult').className = 'result bad';
+      $('extResult').textContent = '读取扩展名失败：' + e.message;
+    }
+
+    try{
+      const sys = await api('/api/system/info');
+      $('sysPort').value = sys.port;
+      $('sysUid').value = sys.uid;
+      $('sysTz').value = sys.timezone;
+      $('sysVersion').value = sys.version;
+      $('restartBtn').disabled = !sys.allowRestart;
+      $('restartBtn').title = sys.allowRestart ? '' : '重启未启用（OPENLIST_ALLOW_RESTART=false）';
+    }catch(e){ /* 忽略 */ }
+
     $('settingsOverlay').classList.remove('hidden');
   }catch(e){
     toast('读取配置失败：' + e.message, 'bad');
@@ -1047,6 +1128,7 @@ async function saveConfig(){
     toast(r.message, r.ok ? 'ok' : 'bad');
     if(r.ok){
       lastConfig = r.config;
+      await handleRestart(r);
       await refresh();
       setTimeout(closeSettings, 900);
     }
@@ -1075,11 +1157,123 @@ async function saveLists(){
     res.textContent = r2.message;
     toast('关键词与名单已保存', 'ok');
     await refresh();
+    await handleRestart(r2);
   }catch(e){
     res.className = 'result bad';
     res.textContent = '保存失败：' + e.message;
     toast('保存失败：' + e.message, 'bad');
   }
+}
+
+/* ---------- extensions ---------- */
+function renderExtensions(){
+  const box = $('extList');
+  if(!extensionRules.length){
+    box.innerHTML = '<div class="empty">暂无规则</div>';
+  } else {
+    box.innerHTML = extensionRules.map((r, i) => `
+      <div class="ext-row">
+        <select onchange="setExtMode(${i}, this.value)">
+          <option value="delete" ${r.mode === 'delete' ? 'selected' : ''}>删除</option>
+          <option value="off" ${r.mode === 'off' ? 'selected' : ''}>不处理</option>
+          <option value="protect" ${r.mode === 'protect' ? 'selected' : ''}>保护</option>
+        </select>
+        <span class="ext-name">${esc(r.ext)}</span>
+        <input value="${esc(r.note || '')}" placeholder="说明" oninput="setExtNote(${i}, this.value)">
+        <button class="icon-btn" onclick="removeExtension(${i})" title="删除">×</button>
+      </div>`).join('');
+  }
+  const del = extensionRules.filter(r => r.mode === 'delete').length;
+  const prot = extensionRules.filter(r => r.mode === 'protect').length;
+  $('extCount').textContent = `删除 ${del} · 保护 ${prot} · 共 ${extensionRules.length}`;
+}
+function setExtMode(i, mode){ extensionRules[i].mode = mode; renderExtensions(); }
+function setExtNote(i, note){ extensionRules[i].note = note; }
+function removeExtension(i){ extensionRules.splice(i, 1); renderExtensions(); }
+
+function addExtension(){
+  let ext = $('extNew').value.trim().toLowerCase();
+  if(!ext) return;
+  if(!ext.startsWith('.')) ext = '.' + ext;
+  if(!/^\.[a-z0-9][a-z0-9._+-]{0,19}$/.test(ext)){
+    toast('扩展名格式不正确', 'bad');
+    return;
+  }
+  if(extensionRules.some(r => r.ext === ext)){
+    toast('扩展名已存在', 'bad');
+    return;
+  }
+  extensionRules.push({ ext, mode: 'delete', note: $('extNewNote').value.trim() });
+  $('extNew').value = '';
+  $('extNewNote').value = '';
+  renderExtensions();
+}
+
+async function saveExtensions(){
+  const res = $('extResult');
+  res.className = 'result';
+  res.textContent = '正在保存…';
+  try{
+    const r = await api('/api/extensions', {method:'POST', body: JSON.stringify({
+      rules: extensionRules,
+      archiveMaxFileSizeMb: numVal('extArchiveMax')
+    })});
+    res.className = 'result ' + (r.ok ? 'ok' : 'bad');
+    res.textContent = r.message;
+    if(r.ok){
+      extensionRules = r.rules || extensionRules;
+      $('extArchiveMax').value = r.archiveMaxFileSizeMb;
+      renderExtensions();
+      toast('扩展名规则已保存', 'ok');
+      await refresh();
+      await handleRestart(r);
+    }
+  }catch(e){
+    res.className = 'result bad';
+    res.textContent = '保存失败：' + e.message;
+    toast('保存失败：' + e.message, 'bad');
+  }
+}
+
+/* ---------- restart ---------- */
+async function handleRestart(r){
+  if(!r || !r.restartRequired) return;
+  if(r.restartKind === 'process'){
+    const go = await confirmDialog('已保存，需要重启服务才能生效。现在重启？', {title:'需要重启', okText:'立即重启', danger:false});
+    if(go) await restartService(true);
+  } else {
+    const reasons = (r.restartReasons || []).join('；');
+    await confirmDialog((reasons ? reasons + '\n' : '') + '这项修改需要重建容器，进程重启不会生效。请执行：\ndocker compose up -d --force-recreate', {title:'需要重建容器', okText:'知道了', danger:false});
+  }
+}
+
+async function restartService(skipConfirm){
+  if(!skipConfirm){
+    const ok = await confirmDialog('重启会中断当前删除批次；队列和索引已持久化，重启后继续。确定现在重启？', {title:'重启服务', okText:'重启'});
+    if(!ok) return;
+  }
+  try{
+    const r = await api('/api/system/restart', {method:'POST'});
+    if(!r.ok){ toast(r.message, 'bad'); return; }
+    $('restartOverlay').classList.remove('hidden');
+    $('restartMsg').textContent = '服务正在重启，等待恢复…';
+    pollHealth(0);
+  }catch(e){
+    toast('重启失败：' + e.message, 'bad');
+  }
+}
+
+function pollHealth(n){
+  fetch('/api/health').then(resp => {
+    if(resp.ok){ location.reload(); return; }
+    throw new Error('not ready');
+  }).catch(() => {
+    if(n >= 45){
+      $('restartMsg').textContent = '超过 45 秒未恢复，请检查容器 restart 策略或手动执行 docker compose up -d。';
+      return;
+    }
+    setTimeout(() => pollHealth(n + 1), 1000);
+  });
 }
 
 /* ---------- browse ---------- */

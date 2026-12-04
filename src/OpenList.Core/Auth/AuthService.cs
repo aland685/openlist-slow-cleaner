@@ -44,6 +44,7 @@ public sealed class AuthService
         var password = Environment.GetEnvironmentVariable("OPENLIST_ADMIN_PASSWORD");
         var usingDefault = string.IsNullOrWhiteSpace(password);
         if (usingDefault) password = "admin";
+        password ??= "admin";
 
         var created = Create(user.Trim(), password);
         Save(created);
@@ -111,13 +112,14 @@ public sealed class AuthService
     private void Save(AuthRecord record)
     {
         JsonFile.Save(_path, record);
+        if (OperatingSystem.IsWindows()) return;
         try
         {
             File.SetUnixFileMode(_path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
         catch
         {
-            // Windows 或不支持 Unix 权限的文件系统忽略。
+            // 不支持 Unix 权限的文件系统忽略。
         }
     }
 }

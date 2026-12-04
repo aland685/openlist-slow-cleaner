@@ -92,6 +92,7 @@ public sealed class AppConfig
             DeleteAllSmallFolders = Safety.DeleteAllSmallFolders,
             AllSmallFolderMaxMb = Safety.AllSmallFolderMaxMb,
             AllSmallFolderMinFiles = Safety.AllSmallFolderMinFiles,
+            ArchiveMaxFileSizeMb = Safety.ArchiveMaxFileSizeMb,
             KeywordsFile = Safety.KeywordsFile,
             ExtensionsFile = Safety.ExtensionsFile,
             SnapshotMinAgeMinutes = Safety.SnapshotMinAgeMinutes
@@ -144,6 +145,7 @@ public sealed class AppConfig
         Safety.DeleteAllSmallFolders = other.Safety.DeleteAllSmallFolders;
         Safety.AllSmallFolderMaxMb = other.Safety.AllSmallFolderMaxMb;
         Safety.AllSmallFolderMinFiles = other.Safety.AllSmallFolderMinFiles;
+        Safety.ArchiveMaxFileSizeMb = other.Safety.ArchiveMaxFileSizeMb;
         Safety.KeywordsFile = other.Safety.KeywordsFile;
         Safety.ExtensionsFile = other.Safety.ExtensionsFile;
         Safety.SnapshotMinAgeMinutes = other.Safety.SnapshotMinAgeMinutes;
@@ -199,6 +201,7 @@ public sealed class AppConfig
         Safety.SnapshotMinAgeMinutes = Math.Clamp(Safety.SnapshotMinAgeMinutes, 0, 24 * 60);
         Safety.AllSmallFolderMaxMb = Math.Clamp(Safety.AllSmallFolderMaxMb, 1, 100_000);
         Safety.AllSmallFolderMinFiles = Math.Clamp(Safety.AllSmallFolderMinFiles, 1, 100_000);
+        Safety.ArchiveMaxFileSizeMb = Math.Clamp(Safety.ArchiveMaxFileSizeMb, 0, 1_000_000);
     }
 
     public static string NormalizePath(string path)
@@ -270,6 +273,9 @@ public sealed class SafetyConfig
 
     /// <summary>小文件目录至少包含多少个文件。</summary>
     public int AllSmallFolderMinFiles { get; set; } = 1;
+
+    /// <summary>压缩包（zip/rar/7z 等）允许删除的最大体积，0 表示不限制。</summary>
+    public long ArchiveMaxFileSizeMb { get; set; } = 100;
 
     /// <summary>关键词文件。相对路径以数据目录为基准。留空使用内置词库。</summary>
     public string? KeywordsFile { get; set; } = "keywords.txt";

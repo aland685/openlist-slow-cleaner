@@ -6,6 +6,7 @@ using OpenList.Web;
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
@@ -274,6 +275,10 @@ app.MapPost("/api/config", (ConfigUpdateRequest req) =>
             ? "配置已保存并生效，已请求重新扫描"
             : "配置已保存并生效（未改动连接/路径/扫描参数，不打断当前扫描）",
         rescan = rescanned,
+        applied = "hot",
+        restartRequired = false,
+        restartKind = (string?)null,
+        restartReasons = Array.Empty<string>(),
         config = BuildConfigView(runtime.Config)
     }, JsonFile.Options);
 });
@@ -313,7 +318,11 @@ app.MapPost("/api/keywords", (KeywordsRequest req) =>
     {
         ok = true,
         message = $"关键词已保存（{keywords.Count} 条），已请求重算队列",
-        count = keywords.Count
+        count = keywords.Count,
+        applied = "hot",
+        restartRequired = false,
+        restartKind = (string?)null,
+        restartReasons = Array.Empty<string>()
     }, JsonFile.Options);
 });
 
@@ -345,6 +354,59 @@ app.MapPost("/api/manual", (ManualRulesRequest req) =>
         ok = true,
         message = $"手动名单已保存：广告 {runtime.Manual.AdFolders.Count} 个，保护 {runtime.Manual.ProtectedFolders.Count} 个，已请求重算队列",
         manual = runtime.Manual
+    }, JsonFile.Options);
+});
+
+app.MapGet("/api/extensions", () =>
+{
+    var rules = ReadExtensionRules(runtime.ExtensionsPath, runtime);
+    return Results.Json(new
+    {
+        rules,
+        archiveMaxFileSizeMb = runtime.Config.Safety.ArchiveMaxFileSizeMb
+    }, JsonFile.Options);
+});
+
+app.MapPost("/api/extensions", (ExtensionsRequest req) =>
+{
+    if (req.Rules == null)
+        return Results.Json(new { ok = false, message = "缺少 rules 字段" }, JsonFile.Options);
+
+    var rules = NormalizeExtensionRules(req.Rules, out var error);
+    if (error != null)
+        return Results.Json(new { ok = false, message = error }, JsonFile.Options);
+
+    var path = runtime.ExtensionsPath;
+    var dir = Path.GetDirectoryName(path);
+    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+    var tmp = path + ".tmp";
+    var lines = new List<string>
+    {
+        "# OpenList 扩展名规则",
+        "# 格式: 扩展名|1 删除 / 0 不处理 / 2 保护|说明"
+    };
+    lines.AddRange(rules.Select(r => $"{r.Ext}|{ModeToFlag(r.Mode)}|{r.Note}"));
+    File.WriteAllLines(tmp, lines, new UTF8Encoding(false));
+    File.Move(tmp, path, true);
+
+    if (req.ArchiveMaxFileSizeMb is long limit)
+        runtime.SetArchiveLimit(limit);
+    else
+    {
+        runtime.Rules.Reload();
+        runtime.Status.RequestReview();
+    }
+
+    return Results.Json(new
+    {
+        ok = true,
+        message = "扩展名规则已保存，已重新加载并重算队列",
+        applied = "hot",
+        restartRequired = false,
+        restartKind = (string?)null,
+        restartReasons = Array.Empty<string>(),
+        rules,
+        archiveMaxFileSizeMb = runtime.Config.Safety.ArchiveMaxFileSizeMb
     }, JsonFile.Options);
 });
 
@@ -451,6 +513,35 @@ app.MapPost("/api/auth/password", async (HttpContext ctx, PasswordChangeRequest 
     return Results.Json(new { ok = true, message = "密码已更新，其他会话已失效" }, JsonFile.Options);
 });
 
+app.MapGet("/api/system/info", () => Results.Json(new
+{
+    port = 12882,
+    uid = Environment.UserName,
+    timezone = TimeZoneInfo.Local.Id,
+    authEnabled = runtime.Auth.Enabled,
+    allowRestart = AllowRestart(),
+    inContainer = File.Exists("/.dockerenv"),
+    version = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "dev"
+}, JsonFile.Options));
+
+app.MapPost("/api/system/restart", (HttpContext ctx) =>
+{
+    if (!AllowRestart())
+        return Results.Json(new { ok = false, message = "重启未启用（OPENLIST_ALLOW_RESTART=false）" }, JsonFile.Options);
+
+    runtime.Logger.Warn($"收到重启请求: {ctx.User.Identity?.Name}");
+    _ = Task.Run(async () =>
+    {
+        await Task.Delay(500);
+        app.Lifetime.StopApplication();
+    });
+    return Results.Json(new { ok = true, message = "正在重启服务" }, JsonFile.Options);
+});
+
+static bool AllowRestart() => !string.Equals(
+    Environment.GetEnvironmentVariable("OPENLIST_ALLOW_RESTART"), "false",
+    StringComparison.OrdinalIgnoreCase);
+
 static bool LoginLocked(ConcurrentDictionary<string, LoginThrottle> map, string ip, out int seconds)
 {
     seconds = 0;
@@ -488,6 +579,103 @@ static Task SignInAsync(HttpContext ctx, string username, string stamp) =>
             IsPersistent = true,
             ExpiresUtc = DateTimeOffset.UtcNow.AddDays(7)
         });
+
+static List<ExtensionRule> ReadExtensionRules(string path, AppRuntime runtime)
+{
+    if (!File.Exists(path))
+    {
+        return runtime.Rules.AdExtensions.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .Select(x => new ExtensionRule { Ext = x, Mode = "delete", Note = "" })
+            .Concat(runtime.Rules.ProtectedExtensions.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .Select(x => new ExtensionRule { Ext = x, Mode = "protect", Note = "" }))
+            .ToList();
+    }
+
+    var list = new List<ExtensionRule>();
+    foreach (var raw in File.ReadAllLines(path))
+    {
+        var line = raw.Trim().TrimStart('\uFEFF');
+        if (line.Length == 0 || line.StartsWith('#')) continue;
+
+        var parts = line.Split('|');
+        var ext = parts[0].Trim().ToLowerInvariant();
+        if (!ext.StartsWith('.')) ext = "." + ext;
+
+        var flag = 1;
+        if (parts.Length >= 2 && int.TryParse(parts[1].Trim(), out var parsed))
+            flag = parsed;
+
+        list.Add(new ExtensionRule
+        {
+            Ext = ext,
+            Mode = flag == 2 ? "protect" : flag == 0 ? "off" : "delete",
+            Note = parts.Length >= 3 ? parts[2].Trim() : ""
+        });
+    }
+    return list;
+}
+
+static List<ExtensionRule> NormalizeExtensionRules(List<ExtensionRuleDto> input, out string? error)
+{
+    error = null;
+    var result = new List<ExtensionRule>();
+    var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+    foreach (var raw in input)
+    {
+        var ext = (raw.Ext ?? "").Trim().ToLowerInvariant();
+        if (ext.Length == 0) continue;
+        if (!ext.StartsWith('.')) ext = "." + ext;
+        if (!Regex.IsMatch(ext, @"^\.[a-z0-9][a-z0-9._+-]{0,19}$"))
+        {
+            error = $"扩展名格式不正确：{raw.Ext}";
+            return result;
+        }
+
+        var mode = (raw.Mode ?? "delete").Trim().ToLowerInvariant();
+        mode = mode switch
+        {
+            "1" => "delete",
+            "0" => "off",
+            "2" => "protect",
+            _ => mode
+        };
+        if (mode != "delete" && mode != "off" && mode != "protect")
+        {
+            error = $"扩展名 {ext} 的状态不正确：{raw.Mode}";
+            return result;
+        }
+
+        var note = (raw.Note ?? "").Trim();
+        if (note.Length > 80) note = note[..80];
+        note = note.Replace("|", "/").Replace("\r", " ").Replace("\n", " ");
+
+        var rule = new ExtensionRule { Ext = ext, Mode = mode, Note = note };
+        if (index.TryGetValue(ext, out var existing))
+            result[existing] = rule;
+        else
+        {
+            index[ext] = result.Count;
+            result.Add(rule);
+        }
+
+        if (result.Count > 500)
+        {
+            error = "扩展名数量不能超过 500 条";
+            return result;
+        }
+    }
+
+    if (result.Count == 0) error = "至少需要一个扩展名";
+    return result;
+}
+
+static int ModeToFlag(string mode) => mode switch
+{
+    "off" => 0,
+    "protect" => 2,
+    _ => 1
+};
 
 static List<string> NormalizeKeywords(IEnumerable<string> input, out string? error)
 {
@@ -615,4 +803,11 @@ public sealed class LoginThrottle
 {
     public int Count { get; set; }
     public DateTimeOffset LockUntil { get; set; }
+}
+
+public sealed class ExtensionRule
+{
+    public string Ext { get; set; } = "";
+    public string Mode { get; set; } = "delete";
+    public string Note { get; set; } = "";
 }

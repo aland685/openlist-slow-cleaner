@@ -34,6 +34,8 @@ docker compose up -d
 #    识别阈值：广告视频体积、正片体积、图集保护、假套壳、碎文件目录等
 #    删除策略：开关、批大小、批间暂停、抖动、上限、执行时段
 #    关键词与名单：广告关键词、手动广告目录、保护目录
+#    扩展名：删除/不处理/保护三态、压缩包体积上限
+#    安全：修改密码、退出登录、重启服务
 #    点「测试连接」确认能登录，再「保存并应用」
 ```
 
@@ -93,6 +95,7 @@ environment:
 | `OPENLIST_ADMIN_PASSWORD` | `admin` | 初始密码；已有 `data/auth.json` 时忽略 |
 | `OPENLIST_BIND` | `127.0.0.1` | compose 端口绑定地址 |
 | `OPENLIST_UID` / `OPENLIST_GID` | `1654` | 容器运行 UID/GID，需要对 `./data` 有写权限 |
+| `OPENLIST_ALLOW_RESTART` | `true` | 是否允许面板「重启服务」 |
 
 密码重置：删除 `data/auth.json` 后重启容器，会重新生成初始密码（或读取 `OPENLIST_ADMIN_PASSWORD`）。
 
@@ -129,6 +132,33 @@ cleaner.example.com {
 - 可选在反代层再叠加 Basic Auth，形成双层保护。
 - 容器以 UID `1654` 运行；NAS 上如果 `data` 目录属主不同，用 `OPENLIST_UID/OPENLIST_GID` 覆盖，或先 `chown -R 1654:1654 data`。
 
+### 1.2 扩展名规则与重启
+
+`data/extensions.txt` 支持三态：
+
+```text
+# 格式: 扩展名|1 删除 / 0 不处理 / 2 保护|说明
+.apk|1|安卓安装包
+.pdf|2|文档资料，永不删除
+```
+
+- 删除：命中扩展名就进队列
+- 不处理：保留在列表但不删
+- 保护：任何情况下都不删，包括文件名命中广告词
+- 面板「设置 → 扩展名」可以新增、修改状态、删除，保存后立即重载并重算队列
+
+压缩包（`.zip/.rar/.7z/.tar/.gz/.bz2/.xz`）默认只删除 100MB 以内的；超过上限且文件名不含广告词的压缩包会保留。上限可在同一页修改，`0` 表示不限制。
+
+重启说明：
+
+- 面板里的设置全部即时生效，不需要重启
+- 端口映射、`OPENLIST_BIND`、`TZ`、`OPENLIST_UID/GID`、`OPENLIST_AUTH_ENABLED` 和镜像更新需要重建容器
+- 「设置 → 安全」里有「重启服务」按钮，用于进程级重启；环境变量类修改仍需执行：
+
+```bash
+docker compose up -d --force-recreate
+```
+
 ---
 
 ## 2. 目录结构
@@ -148,7 +178,7 @@ OpenList-Docker/
 │   ├── config.json             # 运行配置（密码明文，注意权限）
 │   ├── config.example.json
 │   ├── keywords.txt            # 广告关键词
-│   ├── extensions.txt          # 待清理扩展名
+│   ├── extensions.txt          # 扩展名规则（删除 / 不处理 / 保护）
 │   ├── index.json              # 扫描快照（运行时生成/更新）
 │   ├── queue.json              # 待删队列
 │   ├── state.json              # 冷却、日/小时计数、暂停状态
@@ -239,6 +269,9 @@ while pending:
 | `GET /api/fs/browse?path=` | 从现有快照浏览文件夹（不访问网盘） |
 | `POST /api/review` | 用现有快照重算队列，不重新扫盘 |
 | `POST /api/queue/skip` | 把队列中某一项标记为忽略 |
+| `GET/POST /api/extensions` | 读取/保存扩展名规则与压缩包体积上限 |
+| `GET /api/system/info` | 端口、UID、时区、版本、重启开关 |
+| `POST /api/system/restart` | 重启服务（需登录） |
 | `POST /api/auth/login` | 登录，写 HttpOnly Cookie |
 | `POST /api/auth/logout` | 退出登录 |
 | `GET /api/auth/me` | 当前用户与鉴权状态 |

@@ -138,6 +138,7 @@ OpenList-Docker/
     "deleteAllSmallFolders": true,
     "allSmallFolderMaxMb": 50,
     "allSmallFolderMinFiles": 1,
+    "archiveMaxFileSizeMb": 100,
     "keywordsFile": "keywords.txt",
     "extensionsFile": "extensions.txt",
     "snapshotMinAgeMinutes": 10
@@ -178,6 +179,7 @@ OpenList-Docker/
 | `safety.deleteAllSmallFolders` | true | - | 小文件目录规则开关 |
 | `safety.allSmallFolderMaxMb` | 50 | 1–100000 | 小文件目录单文件上限 |
 | `safety.allSmallFolderMinFiles` | 1 | 1–100000 | 小文件目录最少文件数 |
+| `safety.archiveMaxFileSizeMb` | 100 | 0–1000000 | 压缩包允许删除的最大体积，0 表示不限制 |
 | `safety.snapshotMinAgeMinutes` | 10 | 0–1440 | 快照建立后多久才允许删 |
 
 ### 3.3 环境变量覆盖
@@ -303,7 +305,7 @@ OpenList-Docker/
 ### 4.6 `keywords.txt` / `extensions.txt`
 
 - `keywords.txt`：一行一个关键词，`#` 开头为注释；与内置词库叠加。
-- `extensions.txt`：`扩展名|1或0|说明`，`1` 表示启用；加载后**替换**内置扩展名集合。
+- `extensions.txt`：`扩展名|1 删除 / 0 不处理 / 2 保护|说明`。加载后**替换**内置扩展名集合；`2` 的扩展名在任何规则之前直接保护。
 
 ---
 
@@ -585,6 +587,9 @@ POST /api/fs/remove { dir, names }
 | GET/POST | `/api/manual` | 读取/保存手动名单 |
 | GET | `/api/fs/browse?path=` | 从快照浏览文件夹 |
 | POST | `/api/queue/skip` | 忽略队列中的某一项 |
+| GET/POST | `/api/extensions` | 扩展名三态规则与压缩包上限 |
+| GET | `/api/system/info` | 端口、UID、时区、版本、重启开关 |
+| POST | `/api/system/restart` | 进程自重启（需登录） |
 | POST | `/api/auth/login` | 登录，写 HttpOnly Cookie |
 | POST | `/api/auth/logout` | 退出登录 |
 | GET | `/api/auth/me` | 当前用户与鉴权状态 |
@@ -707,7 +712,7 @@ POST /api/fs/remove { dir, names }
 ### 12.2 设置弹窗
 
 - 固定高度 `min(760px, 100vh - 56px)`，切换标签不改变大小
-- 左侧竖向标签：连接 / 扫描 / 识别阈值 / 删除策略 / 关键词与名单 / 安全
+- 左侧竖向标签：连接 / 扫描 / 识别阈值 / 删除策略 / 关键词与名单 / 扩展名 / 安全
 - 只有内容区滚动，底部按钮固定
 - 保存成功用右下角 Toast，不再用浏览器 `alert`
 - 开启删除时用自定义确认框二次确认
@@ -955,3 +960,16 @@ Nginx / Caddy 示例见 README，要点：
 - 镜像以 `app`（UID 1654）运行
 - compose 可用 `OPENLIST_UID` / `OPENLIST_GID` 覆盖
 - 宿主机 `data/` 必须对运行 UID 可写
+
+### 18.5 重启与重建
+
+- 面板设置全部热生效，保存响应统一带 `applied=hot`、`restartRequired=false`
+- `POST /api/system/restart` 先返回，再调用 `StopApplication()`，依赖 compose `restart: unless-stopped` 拉起
+- 由 `OPENLIST_ALLOW_RESTART` 控制，默认允许
+- 端口、`OPENLIST_BIND`、TZ、UID/GID、`OPENLIST_AUTH_ENABLED`、镜像更新属于容器级修改，必须重建：
+
+```bash
+docker compose up -d --force-recreate
+```
+
+- 前端在重启时显示遮罩并轮询 `/api/health`，恢复后自动刷新

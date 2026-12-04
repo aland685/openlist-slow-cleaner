@@ -27,6 +27,11 @@ public sealed class RuleEngine
         ".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".sup"
     };
 
+    private static readonly HashSet<string> ArchiveExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz"
+    };
+
     private static readonly HashSet<string> ScraperImageNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "poster", "fanart", "banner", "logo", "clearlogo", "clearart", "thumb", "disc",
@@ -74,6 +79,7 @@ public sealed class RuleEngine
     private readonly string _dataDir;
     private HashSet<string> _keywords;
     private HashSet<string> _adExtensions;
+    private HashSet<string> _protectedExtensions;
     private readonly AppLogger _log;
 
     private SafetyConfig Safety => _config.Safety;
@@ -82,6 +88,7 @@ public sealed class RuleEngine
     public long MaxPromoBytes => Safety.MaxPromoVideoSizeMb * 1024L * 1024L;
     public long SingleImageProtectBytes => Safety.SingleImageProtectMb * 1024L * 1024L;
     public long PhotoSetTotalBytes => Safety.PhotoSetMinTotalMb * 1024L * 1024L;
+    public long ArchiveMaxBytes => Safety.ArchiveMaxFileSizeMb * 1024L * 1024L;
 
     public RuleEngine(AppConfig config, string dataDir, AppLogger log)
     {
@@ -89,19 +96,20 @@ public sealed class RuleEngine
         _dataDir = dataDir;
         _log = log;
         _keywords = LoadKeywords(dataDir, config.Safety.KeywordsFile, log);
-        _adExtensions = LoadExtensions(dataDir, config.Safety.ExtensionsFile, log);
+        (_adExtensions, _protectedExtensions) = LoadExtensions(dataDir, config.Safety.ExtensionsFile, log);
     }
 
     /// <summary>重新读取关键词/扩展名文件。配置或词库变更后调用，不需要重启。</summary>
     public void Reload()
     {
         _keywords = LoadKeywords(_dataDir, _config.Safety.KeywordsFile, _log);
-        _adExtensions = LoadExtensions(_dataDir, _config.Safety.ExtensionsFile, _log);
-        _log.Info($"规则已重载: 关键词 {_keywords.Count} 条, 待清理扩展名 {_adExtensions.Count} 个");
+        (_adExtensions, _protectedExtensions) = LoadExtensions(_dataDir, _config.Safety.ExtensionsFile, _log);
+        _log.Info($"规则已重载: 关键词 {_keywords.Count} 条, 待清理扩展名 {_adExtensions.Count} 个, 保护扩展名 {_protectedExtensions.Count} 个");
     }
 
     public IReadOnlyCollection<string> Keywords => _keywords;
     public IReadOnlyCollection<string> AdExtensions => _adExtensions;
+    public IReadOnlyCollection<string> ProtectedExtensions => _protectedExtensions;
 
     public static bool IsVideo(string name) => VideoExts.Contains(Path.GetExtension(name));
     public static bool IsImage(string name) => ImageExts.Contains(Path.GetExtension(name));
@@ -238,6 +246,9 @@ public sealed class RuleEngine
         var ext = Path.GetExtension(name).ToLowerInvariant();
         var adNamed = IsAdName(name);
 
+        if (_protectedExtensions.Contains(ext))
+            return new FileVerdict(false, "", "");
+
         if (IsScraperFile(name) || IsAudio(name))
             return new FileVerdict(false, "", "");
 
@@ -270,6 +281,9 @@ public sealed class RuleEngine
 
         if (adNamed)
             return new FileVerdict(true, "广告文件", $"文件名命中广告规则: {name}");
+
+        if (ArchiveExts.Contains(ext) && ArchiveMaxBytes > 0 && file.Size > ArchiveMaxBytes)
+            return new FileVerdict(false, "", "");
 
         // 扩展名本身就属于广告/推广载体（apk/exe/压缩包/网页快捷方式等）。
         return new FileVerdict(true, "广告文件", $"命中待清理扩展名: {ext}");
@@ -333,36 +347,50 @@ public sealed class RuleEngine
         return result;
     }
 
-    private static HashSet<string> LoadExtensions(string dataDir, string? configuredFile, AppLogger log)
+    private static (HashSet<string> Delete, HashSet<string> Protect) LoadExtensions(
+        string dataDir, string? configuredFile, AppLogger log)
     {
-        var result = new HashSet<string>(DefaultAdExtensions, StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(configuredFile))
+        var delete = new HashSet<string>(DefaultAdExtensions, StringComparer.OrdinalIgnoreCase);
+        var protect = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (string.IsNullOrWhiteSpace(configuredFile))
+            return (delete, protect);
+
+        var path = Path.IsPathRooted(configuredFile) ? configuredFile : Path.Combine(dataDir, configuredFile);
+        if (!File.Exists(path))
         {
-            var path = Path.IsPathRooted(configuredFile) ? configuredFile : Path.Combine(dataDir, configuredFile);
-            if (File.Exists(path))
-            {
-                var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var raw in File.ReadAllLines(path))
-                {
-                    var line = raw.Trim().TrimStart('\uFEFF');
-                    if (line.Length == 0 || line.StartsWith('#')) continue;
-                    var parts = line.Split('|');
-                    var ext = parts[0].Trim();
-                    if (!ext.StartsWith('.')) ext = "." + ext;
-                    var selected = parts.Length < 2 || parts[1].Trim() == "1";
-                    if (selected) loaded.Add(ext.ToLowerInvariant());
-                }
-                if (loaded.Count > 0)
-                {
-                    result = loaded;
-                    log.Info($"已加载待清理扩展名 {loaded.Count} 个: {path}");
-                }
-            }
-            else
-            {
-                log.Warn($"扩展名文件不存在，使用内置规则: {path}");
-            }
+            log.Warn($"扩展名文件不存在，使用内置规则: {path}");
+            return (delete, protect);
         }
-        return result;
+
+        var loadedDelete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var loadedProtect = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in File.ReadAllLines(path))
+        {
+            var line = raw.Trim().TrimStart('\uFEFF');
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+
+            var parts = line.Split('|');
+            var ext = parts[0].Trim().ToLowerInvariant();
+            if (!ext.StartsWith('.')) ext = "." + ext;
+
+            var flag = 1;
+            if (parts.Length >= 2 && int.TryParse(parts[1].Trim(), out var parsed))
+                flag = parsed;
+
+            if (flag == 1) loadedDelete.Add(ext);
+            else if (flag == 2) loadedProtect.Add(ext);
+        }
+
+        if (loadedDelete.Count > 0 || loadedProtect.Count > 0)
+        {
+            delete = loadedDelete;
+            protect = loadedProtect;
+            protect.ExceptWith(delete); // 同一扩展名以“删除”优先
+            log.Info($"已加载扩展名规则: 删除 {delete.Count} 个, 保护 {protect.Count} 个: {path}");
+        }
+
+        return (delete, protect);
     }
 }
