@@ -11,6 +11,8 @@ public sealed class DataPaths
     public string StateFile { get; }
     public string JournalFile { get; }
     public string ManualFile { get; }
+    public string AuthFile { get; }
+    public string KeysDir { get; }
 
     public DataPaths(string? dataDir = null, string? configFile = null)
     {
@@ -29,6 +31,9 @@ public sealed class DataPaths
         StateFile = Path.Combine(DataDir, "state.json");
         JournalFile = Path.Combine(DataDir, "journal.jsonl");
         ManualFile = Path.Combine(DataDir, "manual.json");
+        AuthFile = Path.Combine(DataDir, "auth.json");
+        KeysDir = Path.Combine(DataDir, "keys");
+        Directory.CreateDirectory(KeysDir);
     }
 }
 

@@ -139,6 +139,25 @@ public sealed class DeleteQueue
         }
     }
 
+    /// <summary>批量标记完成，只落盘一次。</summary>
+    public void MarkDoneBatch(IEnumerable<string> paths, string note)
+    {
+        lock (_sync)
+        {
+            var set = new HashSet<string>(paths, StringComparer.Ordinal);
+            var changed = false;
+            foreach (var item in _file.Items.Where(i => set.Contains(i.Path) &&
+                         (i.Status == QueueStatus.Pending || i.Status == QueueStatus.PendingReview)))
+            {
+                item.Status = QueueStatus.Done;
+                item.DeletedAt = DateTimeOffset.Now;
+                item.LastError = note;
+                changed = true;
+            }
+            if (changed) SaveUnlocked();
+        }
+    }
+
     public void MarkDescendantsDone(string dirPath, string note)
     {
         lock (_sync)
@@ -153,6 +172,31 @@ public sealed class DeleteQueue
                 item.LastError = note;
             }
             SaveUnlocked();
+        }
+    }
+
+    /// <summary>批量标记子项完成，只落盘一次。</summary>
+    public void MarkDescendantsDoneBatch(IEnumerable<string> dirPaths, string note)
+    {
+        lock (_sync)
+        {
+            var prefixes = dirPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.TrimEnd('/') + "/")
+                .ToList();
+            if (prefixes.Count == 0) return;
+
+            var changed = false;
+            foreach (var item in _file.Items.Where(i =>
+                         (i.Status == QueueStatus.Pending || i.Status == QueueStatus.PendingReview) &&
+                         prefixes.Any(p => i.Path.StartsWith(p, StringComparison.Ordinal))))
+            {
+                item.Status = QueueStatus.Done;
+                item.DeletedAt = DateTimeOffset.Now;
+                item.LastError = note;
+                changed = true;
+            }
+            if (changed) SaveUnlocked();
         }
     }
 

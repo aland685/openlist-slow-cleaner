@@ -12,10 +12,13 @@ services:
       - TZ=Asia/Shanghai
       - OPENLIST_DATA=/data
       - OPENLIST_CONFIG=/data/config.json
+      - OPENLIST_AUTH_ENABLED=true
+      # - OPENLIST_ADMIN_PASSWORD=your-password
     volumes:
       - ../data:/data
     ports:
-      - "8080:8080"
+      - "${OPENLIST_BIND:-127.0.0.1}:12882:12882"
+    user: "${OPENLIST_UID:-1654}:${OPENLIST_GID:-1654}"
     logging:
       driver: json-file
       options:

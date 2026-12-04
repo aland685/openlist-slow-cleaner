@@ -1,4 +1,5 @@
 using OpenList.Core.Api;
+using OpenList.Core.Auth;
 using OpenList.Core.Delete;
 using OpenList.Core.Index;
 using OpenList.Core.Models;
@@ -22,6 +23,7 @@ public sealed class AppRuntime : IDisposable
     public Journal Journal { get; }
     public StatusService Status { get; }
     public ManualRules Manual { get; }
+    public AuthService Auth { get; }
     public Scanner Scanner { get; }
     public Reviewer Reviewer { get; }
     public BatchDeleter Deleter { get; }
@@ -34,6 +36,7 @@ public sealed class AppRuntime : IDisposable
         Paths = paths;
         Logger = logger;
         Config = config;
+        Auth = new AuthService(paths, logger);
 
         Rules = new RuleEngine(config, paths.DataDir, logger);
         Client = new OpenListClient(config, logger);

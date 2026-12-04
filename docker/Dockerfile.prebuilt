@@ -5,13 +5,15 @@
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY . .
-ENV ASPNETCORE_URLS=http://+:8080 \
+ENV ASPNETCORE_URLS=http://+:12882 \
+    HTTP_PORTS=12882 \
     OPENLIST_DATA=/data \
     OPENLIST_CONFIG=/data/config.json \
     TZ=Asia/Shanghai \
     DOTNET_RUNNING_IN_CONTAINER=true
-RUN mkdir -p /data
+RUN mkdir -p /data && chown -R app:app /app /data
+USER app
 VOLUME ["/data"]
-EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1
+EXPOSE 12882
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/12882' || exit 1
 ENTRYPOINT ["dotnet", "OpenList.Web.dll"]

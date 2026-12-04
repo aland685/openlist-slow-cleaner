@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · OpenList 清理控制台</title>
+<style>
+:root{
+  --ink:#080d14; --surface:#0d141e; --surface-2:#111a26; --surface-3:#16212f;
+  --line:#1d2b3c; --line-2:#2a3d53; --text:#e4edf6; --muted:#8298ae; --dim:#5f748a;
+  --amber:#e6b567; --amber-2:#f2cc8f; --red:#f0776d;
+  --sans:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  --display:"Bahnschrift SemiBold","Bahnschrift","Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--ink);color:var(--text);font:14px/1.55 var(--sans);display:grid;place-items:center;padding:24px}
+.wrap{width:min(400px,100%)}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.logo{width:40px;height:40px;border-radius:11px;background:linear-gradient(145deg,var(--amber-2),#c99643);color:#1b1308;display:grid;place-items:center;font:700 13px var(--display);letter-spacing:.03em}
+.brand h1{margin:0;font:600 17px var(--display)}
+.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.card h2{margin:0 0 4px;font:600 20px var(--display)}
+.card .hint{margin:0 0 18px;color:var(--muted);font-size:12.5px}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field label{font-size:12px;color:var(--muted)}
+.field input{width:100%;background:#0a1018;border:1px solid var(--line-2);border-radius:9px;padding:11px 12px;font-size:14px;color:var(--text);outline:none;transition:border-color .15s}
+.field input:focus{border-color:var(--amber)}
+button{width:100%;height:42px;border-radius:9px;border:1px solid #c99643;background:linear-gradient(180deg,var(--amber-2),#dfa94f);color:#231a0b;font:600 14px var(--sans);cursor:pointer}
+button:hover{background:linear-gradient(180deg,#f7d69b,#e8b45e)}
+button:disabled{opacity:.55;cursor:not-allowed}
+.error{min-height:20px;margin-top:12px;color:var(--red);font-size:12.5px;word-break:break-all}
+.note{margin-top:16px;color:var(--dim);font-size:11.5px;line-height:1.6;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <div class="logo">OL</div>
+    <div>
+      <h1>OpenList 清理控制台</h1>
+      <p>登录后才能查看队列和修改设置</p>
+    </div>
+  </div>
+  <div class="card">
+    <h2>登录</h2>
+    <p class="hint">使用管理员账号登录，登录状态保持 7 天。</p>
+    <form id="loginForm" autocomplete="on">
+      <div class="field">
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button id="submitBtn" type="submit">登录</button>
+      <div id="error" class="error"></div>
+    </form>
+    <div class="note">
+      默认账号 <span style="font-family:var(--mono)">admin</span>，密码 <span style="font-family:var(--mono)">admin</span>，登录后请在「设置 → 安全」修改。<br>
+      忘记密码可以删除 <span style="font-family:var(--mono)">data/auth.json</span> 后重启，恢复默认账号。
+    </div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+
+(async function checkSession(){
+  try{
+    const r = await fetch('/api/auth/me');
+    if(!r.ok) return;
+    const d = await r.json();
+    if(d.authenticated){ location.href = '/'; return; }
+    if(d.authEnabled === false){ location.href = '/'; }
+  }catch(e){ /* 忽略，继续显示登录框 */ }
+})();
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('submitBtn');
+  const error = $('error');
+  error.textContent = '';
+  btn.disabled = true;
+  btn.textContent = '登录中…';
+  try{
+    const r = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value })
+    });
+    const d = await r.json().catch(() => ({}));
+    if(r.ok && d.ok){ location.href = '/'; return; }
+    error.textContent = d.message || '登录失败，请检查用户名和密码';
+  }catch(ex){
+    error.textContent = '网络错误：' + ex.message;
+  }finally{
+    btn.disabled = false;
+    btn.textContent = '登录';
+  }
+});
+</script>
+</body>
+</html>

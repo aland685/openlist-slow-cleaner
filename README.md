@@ -5,8 +5,9 @@
 
 - 运行平台：Docker / NAS，支持 `linux/amd64` 与 `linux/arm64`
 - 常驻方式：`restart: unless-stopped`
-- 状态面板：`http://<NAS-IP>:8080`
-- 持久化目录：`./data`（配置、索引、队列、状态、日志、审计）
+- 状态面板：默认只监听 `127.0.0.1:12882`，建议用反向代理对外提供
+- 登录鉴权：默认开启，首次密码看容器日志或由环境变量指定
+- 持久化目录：`./data`（配置、索引、队列、状态、日志、审计、账号）
 
 ---
 
@@ -20,7 +21,12 @@ docker compose up -d
 # docker compose up -d --build
 
 # 2. 打开面板
-# http://NAS_IP:8080
+# http://127.0.0.1:12882    （默认只绑本机，需要局域网直连见下面的 OPENLIST_BIND）
+
+# 首次登录：
+#   - 默认账号 admin，密码 admin
+#   - 登录后请在「设置 → 安全」里修改密码
+#   - 也可以用 OPENLIST_ADMIN_PASSWORD 覆盖初始密码
 
 # 3. 点右上角「设置」，按标签页填写：
 #    连接：OpenList 地址、用户名、密码、根路径
@@ -75,6 +81,53 @@ environment:
 ```
 
 环境变量会覆盖 `config.json` 中的同名字段。
+
+### 1.1 登录与反向代理
+
+鉴权默认开启。相关环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `OPENLIST_AUTH_ENABLED` | `true` | 设为 `false` 关闭登录（只建议内网调试） |
+| `OPENLIST_ADMIN_USER` | `admin` | 初始用户名 |
+| `OPENLIST_ADMIN_PASSWORD` | `admin` | 初始密码；已有 `data/auth.json` 时忽略 |
+| `OPENLIST_BIND` | `127.0.0.1` | compose 端口绑定地址 |
+| `OPENLIST_UID` / `OPENLIST_GID` | `1654` | 容器运行 UID/GID，需要对 `./data` 有写权限 |
+
+密码重置：删除 `data/auth.json` 后重启容器，会重新生成初始密码（或读取 `OPENLIST_ADMIN_PASSWORD`）。
+
+Nginx 示例：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name cleaner.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:12882;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Caddy 示例：
+
+```caddy
+cleaner.example.com {
+    reverse_proxy 127.0.0.1:12882
+}
+```
+
+说明：
+
+- 容器默认只绑 `127.0.0.1`，反代和容器在同一台机器时直接 `proxy_pass http://127.0.0.1:12882`。
+- 需要局域网直接访问面板时，设 `OPENLIST_BIND=0.0.0.0`，并自行加防火墙。
+- 反代终止 HTTPS 后，`X-Forwarded-Proto` 会让登录 Cookie 自动带 `Secure`。
+- 可选在反代层再叠加 Basic Auth，形成双层保护。
+- 容器以 UID `1654` 运行；NAS 上如果 `data` 目录属主不同，用 `OPENLIST_UID/OPENLIST_GID` 覆盖，或先 `chown -R 1654:1654 data`。
 
 ---
 
@@ -186,6 +239,10 @@ while pending:
 | `GET /api/fs/browse?path=` | 从现有快照浏览文件夹（不访问网盘） |
 | `POST /api/review` | 用现有快照重算队列，不重新扫盘 |
 | `POST /api/queue/skip` | 把队列中某一项标记为忽略 |
+| `POST /api/auth/login` | 登录，写 HttpOnly Cookie |
+| `POST /api/auth/logout` | 退出登录 |
+| `GET /api/auth/me` | 当前用户与鉴权状态 |
+| `POST /api/auth/password` | 修改密码（旧会话立即失效） |
 | `GET /api/logs?limit=100` | 最近日志 |
 
 ---
@@ -244,7 +301,7 @@ dist/SHA256SUMS.txt
 ```bash
 docker load -i openlist-adult-cleaner-linux-amd64.tar
 docker run -d --name openlist-cleaner --restart unless-stopped \
-  -p 8080:8080 -v /path/to/data:/data \
+  -p 12882:12882 -v /path/to/data:/data \
   openlist-adult-cleaner:latest
 ```
 
@@ -314,7 +371,7 @@ docker run -d --name openlist-test --network host \
 
 # 4. 看队列：应包含广告文件、推广子目录、假套壳目录、空目录，
 #    且不包含图集目录/正常影片A/正常影片B 的正片
-curl http://127.0.0.1:8080/api/queue?limit=50
+curl http://127.0.0.1:12882/api/queue?limit=50
 
 # 5. 把 delete.enabled 改为 true 后重启容器，观察删除日志
 docker restart openlist-test
@@ -333,7 +390,7 @@ MOCK_RISK=1 python3 tests/mock_openlist.py
 
 ## 12. 注意
 
-- `config.json` 中密码为明文。请限制 `data/` 目录权限，不要把配置提交到公开仓库。
-- 面板默认没有登录认证，建议只在内网访问，或用反向代理加认证。
+- `config.json` 中 OpenList 密码为明文。请限制 `data/` 目录权限，不要把配置提交到公开仓库。
+- 面板默认账号 `admin` / `admin`，请登录后立即在「设置 → 安全」修改密码，再通过 HTTPS 反向代理对外提供。
 - 默认 `activeHours` 为凌晨 `02:00-06:00`；如需全天执行，把数组设为 `[]`。
 - 默认根路径是 `/115网盘/国产`，请按自己的网盘结构调整。

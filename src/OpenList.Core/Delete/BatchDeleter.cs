@@ -160,19 +160,20 @@ public sealed class BatchDeleter
 
     private void MarkItemsDone(List<QueueItem> items, string note)
     {
-        foreach (var item in items)
-        {
-            _queue.MarkDone(item.Path, note);
-            _journal.Write("DELETE", item.Path, "ok", items.Count, item.IsDir ? "整夹删除" : null);
-            if (item.IsDir)
-            {
-                _index.EvictSubtree(item.Path);
-                _queue.MarkDescendantsDone(item.Path, "随父目录删除");
-            }
-        }
+        if (items.Count == 0) return;
 
-        if (items.Count > 0)
-            _governor.RecordDeletion(items.Count, DateTimeOffset.Now);
+        _queue.MarkDoneBatch(items.Select(i => i.Path), note);
+
+        var dirs = items.Where(i => i.IsDir).Select(i => i.Path).ToList();
+        if (dirs.Count > 0)
+            _queue.MarkDescendantsDoneBatch(dirs, "随父目录删除");
+
+        _index.EvictMany(items.Select(i => i.Path));
+
+        foreach (var item in items)
+            _journal.Write("DELETE", item.Path, "ok", items.Count, item.IsDir ? "整夹删除" : null);
+
+        _governor.RecordDeletion(items.Count, DateTimeOffset.Now);
     }
 
     private void MarkItemsFailed(List<QueueItem> items, string error)

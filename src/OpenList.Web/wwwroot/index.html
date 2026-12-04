@@ -278,6 +278,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
         </div>
       </div>
       <div class="topbar-right">
+        <span id="userBadge" class="chip">未登录</span>
         <span id="targetBadge" class="chip">未配置地址</span>
         <span id="phaseBadge" class="chip">启动中</span>
         <span id="clockBadge" class="clock">--:--:--</span>
@@ -285,6 +286,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.64 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"/></svg>
           设置
         </button>
+        <button id="logoutBtn" class="btn ghost hidden" onclick="logout()">退出</button>
       </div>
     </header>
 
@@ -420,6 +422,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
         <button class="settings-tab" data-tab="rules" onclick="switchTab('rules')">识别阈值</button>
         <button class="settings-tab" data-tab="del" onclick="switchTab('del')">删除策略</button>
         <button class="settings-tab" data-tab="lists" onclick="switchTab('lists')">关键词与名单</button>
+        <button class="settings-tab" data-tab="security" onclick="switchTab('security')">安全</button>
       </nav>
       <div class="settings-content">
         <div class="pane active" id="pane-conn">
@@ -549,6 +552,30 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
           </div>
         </div>
 
+        <div class="pane" id="pane-security">
+          <div class="form-section">
+            <h3>当前会话</h3>
+            <div class="grid-2">
+              <div class="field"><label>用户名</label><input id="secUser" readonly></div>
+              <div class="field"><label>鉴权状态</label><input id="secState" readonly></div>
+            </div>
+            <p>登录状态保持 7 天；修改密码后其他设备上的会话会立即失效。</p>
+          </div>
+          <div class="form-section">
+            <h3>修改密码</h3>
+            <div class="grid-2">
+              <div class="field"><label>当前密码</label><input id="secCurrent" type="password" autocomplete="current-password"></div>
+              <div class="field"><label>新密码（至少 8 位）</label><input id="secNew" type="password" autocomplete="new-password"></div>
+              <div class="field"><label>确认新密码</label><input id="secConfirm" type="password" autocomplete="new-password"></div>
+            </div>
+            <div class="panel-tools">
+              <button class="btn primary" onclick="changePassword()">更新密码</button>
+              <button class="btn ghost" onclick="logout()">退出登录</button>
+            </div>
+            <div id="secResult" class="result"></div>
+          </div>
+        </div>
+
         <div id="cfgResult" class="result"></div>
       </div>
     </div>
@@ -631,8 +658,65 @@ function relTime(v){
 
 async function api(path, opts){
   const r = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
+  if(r.status === 401){
+    location.href = '/login.html';
+    throw new Error('未登录');
+  }
   if(!r.ok) throw new Error(await r.text());
   return await r.json();
+}
+
+async function loadAuth(){
+  try{
+    const r = await fetch('/api/auth/me');
+    if(!r.ok) return;
+    const d = await r.json();
+    if(!d.authEnabled){
+      $('userBadge').textContent = '鉴权未启用';
+      $('logoutBtn').classList.add('hidden');
+      return;
+    }
+    $('userBadge').textContent = d.username || '已登录';
+    $('logoutBtn').classList.toggle('hidden', !d.authenticated);
+  }catch(e){ /* 忽略 */ }
+}
+
+async function logout(){
+  try{ await fetch('/api/auth/logout', {method:'POST'}); }catch(e){ /* 忽略 */ }
+  location.href = '/login.html';
+}
+
+async function changePassword(){
+  const res = $('secResult');
+  const current = $('secCurrent').value;
+  const next = $('secNew').value;
+  const confirm = $('secConfirm').value;
+  res.className = 'result';
+  if(next.length < 8){
+    res.className = 'result bad';
+    res.textContent = '新密码至少 8 个字符';
+    return;
+  }
+  if(next !== confirm){
+    res.className = 'result bad';
+    res.textContent = '两次输入的新密码不一致';
+    return;
+  }
+  res.textContent = '正在更新…';
+  try{
+    const r = await api('/api/auth/password', {method:'POST', body: JSON.stringify({currentPassword: current, newPassword: next})});
+    res.className = 'result ' + (r.ok ? 'ok' : 'bad');
+    res.textContent = r.message;
+    if(r.ok){
+      toast('密码已更新', 'ok');
+      $('secCurrent').value = '';
+      $('secNew').value = '';
+      $('secConfirm').value = '';
+    }
+  }catch(e){
+    res.className = 'result bad';
+    res.textContent = '更新失败：' + e.message;
+  }
 }
 
 function toast(msg, type='info'){
@@ -881,6 +965,12 @@ async function openSettings(){
       $('listsResult').textContent = '读取关键词/名单失败：' + e.message;
     }
 
+    try{
+      const me = await api('/api/auth/me');
+      $('secUser').value = me.username || '-';
+      $('secState').value = me.authEnabled ? '已启用' : '未启用';
+    }catch(e){ /* 忽略 */ }
+
     $('settingsOverlay').classList.remove('hidden');
   }catch(e){
     toast('读取配置失败：' + e.message, 'bad');
@@ -1094,6 +1184,7 @@ document.addEventListener('keydown', e => {
   else if(!$('settingsOverlay').classList.contains('hidden')) closeSettings();
 });
 
+loadAuth();
 refresh();
 refreshQueue();
 setInterval(refresh, 3000);

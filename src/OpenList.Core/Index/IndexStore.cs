@@ -66,6 +66,33 @@ public sealed class IndexStore
         }
     }
 
+    /// <summary>批量驱逐文件/目录（目录会连带整个子树），只落盘一次。</summary>
+    public void EvictMany(IEnumerable<string> paths)
+    {
+        lock (_sync)
+        {
+            if (_snapshot == null) return;
+            var exact = new HashSet<string>(
+                paths.Where(p => !string.IsNullOrWhiteSpace(p)),
+                StringComparer.Ordinal);
+            if (exact.Count == 0) return;
+
+            var prefixes = exact
+                .Select(p => p == "/" ? "/" : p.TrimEnd('/') + "/")
+                .ToList();
+
+            var removed = _snapshot.Items.RemoveAll(i =>
+                exact.Contains(i.Path) ||
+                prefixes.Any(p => i.Path.StartsWith(p, StringComparison.Ordinal)));
+
+            if (removed > 0)
+            {
+                JsonFile.Save(_path, _snapshot);
+                _log.Info($"索引驱逐 {removed} 项: {exact.Count} 个路径");
+            }
+        }
+    }
+
     public List<FsItem> ChildrenOf(string dir)
     {
         lock (_sync)

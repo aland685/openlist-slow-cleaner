@@ -3,17 +3,110 @@ using OpenList.Core.Api;
 using OpenList.Core.Models;
 using OpenList.Core.Services;
 using OpenList.Web;
+using System.Collections.Concurrent;
+using System.Security.Claims;
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
 
 var runtime = AppRuntime.Create();
+var loginFailures = new ConcurrentDictionary<string, LoginThrottle>();
 builder.Services.AddSingleton(runtime);
 builder.Services.AddHostedService<OpenList.Web.CleanerHostedService>();
 
-builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "http://0.0.0.0:8080");
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(runtime.Paths.KeysDir))
+    .SetApplicationName("openlist-slow-cleaner");
+
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "olc_auth";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.LoginPath = "/login.html";
+        options.ExpireTimeSpan = TimeSpan.FromDays(7);
+        options.SlidingExpiration = true;
+        options.Events = new CookieAuthenticationEvents
+        {
+            OnRedirectToLogin = ctx =>
+            {
+                if (ctx.Request.Path.StartsWithSegments("/api"))
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    ctx.Response.ContentType = "application/json; charset=utf-8";
+                    return ctx.Response.WriteAsync("{\"ok\":false,\"message\":\"未登录或登录已过期\"}");
+                }
+                ctx.Response.Redirect(ctx.RedirectUri);
+                return Task.CompletedTask;
+            },
+            OnValidatePrincipal = ctx =>
+            {
+                if (!runtime.Auth.Enabled) return Task.CompletedTask;
+                var stamp = ctx.Principal?.FindFirst("olc_stamp")?.Value;
+                if (!string.Equals(stamp, runtime.Auth.Stamp, StringComparison.Ordinal))
+                {
+                    ctx.RejectPrincipal();
+                    return ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                }
+                return Task.CompletedTask;
+            }
+        };
+    });
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
+builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "http://0.0.0.0:12882");
 
 var app = builder.Build();
+
+app.UseForwardedHeaders();
+
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    ctx.Response.Headers["X-Frame-Options"] = "DENY";
+    ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
+});
+
+app.UseAuthentication();
+
+var publicPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+{
+    "/login.html", "/api/auth/login", "/api/auth/me", "/api/health", "/favicon.ico"
+};
+
+app.Use(async (ctx, next) =>
+{
+    if (!runtime.Auth.Enabled ||
+        ctx.User.Identity?.IsAuthenticated == true ||
+        publicPaths.Contains(ctx.Request.Path.Value ?? ""))
+    {
+        await next();
+        return;
+    }
+
+    if (ctx.Request.Path.StartsWithSegments("/api"))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        await ctx.Response.WriteAsync("{\"ok\":false,\"message\":\"未登录或登录已过期\"}");
+        return;
+    }
+
+    ctx.Response.Redirect("/login.html");
+});
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
@@ -309,6 +402,93 @@ app.MapPost("/api/queue/skip", (QueueSkipRequest req) =>
     }, JsonFile.Options);
 });
 
+app.MapPost("/api/auth/login", async (HttpContext ctx, LoginRequest req) =>
+{
+    if (!runtime.Auth.Enabled)
+        return Results.Json(new { ok = true, authEnabled = false }, JsonFile.Options);
+
+    var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    if (LoginLocked(loginFailures, ip, out var wait))
+        return Results.Json(new { ok = false, message = $"尝试次数过多，请 {wait} 秒后再试" }, JsonFile.Options);
+
+    if (!runtime.Auth.Verify(req.Username, req.Password))
+    {
+        LoginFailed(loginFailures, ip);
+        runtime.Logger.Warn($"登录失败: {req.Username ?? "-"} from {ip}");
+        return Results.Json(new { ok = false, message = "用户名或密码错误" }, JsonFile.Options);
+    }
+
+    LoginSucceeded(loginFailures, ip);
+    await SignInAsync(ctx, runtime.Auth.Username, runtime.Auth.Stamp);
+    runtime.Logger.Info($"登录成功: {runtime.Auth.Username} from {ip}");
+    return Results.Json(new { ok = true, username = runtime.Auth.Username }, JsonFile.Options);
+});
+
+app.MapPost("/api/auth/logout", async (HttpContext ctx) =>
+{
+    await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    return Results.Json(new { ok = true }, JsonFile.Options);
+});
+
+app.MapGet("/api/auth/me", (HttpContext ctx) => Results.Json(new
+{
+    authEnabled = runtime.Auth.Enabled,
+    authenticated = ctx.User.Identity?.IsAuthenticated == true,
+    username = ctx.User.Identity?.Name
+}, JsonFile.Options));
+
+app.MapPost("/api/auth/password", async (HttpContext ctx, PasswordChangeRequest req) =>
+{
+    if (!runtime.Auth.Enabled)
+        return Results.Json(new { ok = false, message = "鉴权未启用" }, JsonFile.Options);
+
+    var error = runtime.Auth.ChangePassword(req.CurrentPassword, req.NewPassword);
+    if (error != null)
+        return Results.Json(new { ok = false, message = error }, JsonFile.Options);
+
+    await SignInAsync(ctx, runtime.Auth.Username, runtime.Auth.Stamp);
+    runtime.Logger.Warn($"管理员密码已修改，其他会话已失效: {runtime.Auth.Username}");
+    return Results.Json(new { ok = true, message = "密码已更新，其他会话已失效" }, JsonFile.Options);
+});
+
+static bool LoginLocked(ConcurrentDictionary<string, LoginThrottle> map, string ip, out int seconds)
+{
+    seconds = 0;
+    if (!map.TryGetValue(ip, out var entry)) return false;
+    if (entry.LockUntil <= DateTimeOffset.UtcNow) return false;
+    seconds = (int)Math.Ceiling((entry.LockUntil - DateTimeOffset.UtcNow).TotalSeconds);
+    return true;
+}
+
+static void LoginFailed(ConcurrentDictionary<string, LoginThrottle> map, string ip)
+{
+    map.AddOrUpdate(ip,
+        _ => new LoginThrottle { Count = 1 },
+        (_, old) =>
+        {
+            old.Count++;
+            if (old.Count >= 5) old.LockUntil = DateTimeOffset.UtcNow.AddMinutes(5);
+            return old;
+        });
+}
+
+static void LoginSucceeded(ConcurrentDictionary<string, LoginThrottle> map, string ip) =>
+    map.TryRemove(ip, out _);
+
+static Task SignInAsync(HttpContext ctx, string username, string stamp) =>
+    ctx.SignInAsync(
+        CookieAuthenticationDefaults.AuthenticationScheme,
+        new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.Name, username),
+            new Claim("olc_stamp", stamp)
+        }, CookieAuthenticationDefaults.AuthenticationScheme)),
+        new AuthenticationProperties
+        {
+            IsPersistent = true,
+            ExpiresUtc = DateTimeOffset.UtcNow.AddDays(7)
+        });
+
 static List<string> NormalizeKeywords(IEnumerable<string> input, out string? error)
 {
     error = null;
@@ -430,3 +610,9 @@ static string? ApplyRequest(AppConfig target, ConfigUpdateRequest req)
 }
 
 app.Run();
+
+public sealed class LoginThrottle
+{
+    public int Count { get; set; }
+    public DateTimeOffset LockUntil { get; set; }
+}

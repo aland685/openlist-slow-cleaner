@@ -585,6 +585,10 @@ POST /api/fs/remove { dir, names }
 | GET/POST | `/api/manual` | 读取/保存手动名单 |
 | GET | `/api/fs/browse?path=` | 从快照浏览文件夹 |
 | POST | `/api/queue/skip` | 忽略队列中的某一项 |
+| POST | `/api/auth/login` | 登录，写 HttpOnly Cookie |
+| POST | `/api/auth/logout` | 退出登录 |
+| GET | `/api/auth/me` | 当前用户与鉴权状态 |
+| POST | `/api/auth/password` | 修改密码，旧会话立即失效 |
 
 ### 11.1 `POST /api/config` 请求体（扁平）
 
@@ -703,7 +707,7 @@ POST /api/fs/remove { dir, names }
 ### 12.2 设置弹窗
 
 - 固定高度 `min(760px, 100vh - 56px)`，切换标签不改变大小
-- 左侧竖向标签：连接 / 扫描 / 识别阈值 / 删除策略 / 关键词与名单
+- 左侧竖向标签：连接 / 扫描 / 识别阈值 / 删除策略 / 关键词与名单 / 安全
 - 只有内容区滚动，底部按钮固定
 - 保存成功用右下角 Toast，不再用浏览器 `alert`
 - 开启删除时用自定义确认框二次确认
@@ -749,15 +753,16 @@ RUN dotnet publish src/OpenList.Web/OpenList.Web.csproj -c Release -o /app /p:Us
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY --from=build /app .
-ENV ASPNETCORE_URLS=http://+:8080 \
+ENV ASPNETCORE_URLS=http://+:12882 \
     OPENLIST_DATA=/data \
     OPENLIST_CONFIG=/data/config.json \
     TZ=Asia/Shanghai
-RUN mkdir -p /data
+RUN mkdir -p /data && chown -R app:app /app /data
+USER app
 VOLUME ["/data"]
-EXPOSE 8080
+EXPOSE 12882
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/12882' || exit 1
 ENTRYPOINT ["dotnet", "OpenList.Web.dll"]
 ```
 
@@ -787,10 +792,13 @@ services:
       - TZ=Asia/Shanghai
       - OPENLIST_DATA=/data
       - OPENLIST_CONFIG=/data/config.json
+      - OPENLIST_AUTH_ENABLED=true
+      # - OPENLIST_ADMIN_PASSWORD=your-password
     volumes:
       - ./data:/data
     ports:
-      - "8080:8080"
+      - "${OPENLIST_BIND:-127.0.0.1}:12882:12882"
+    user: "${OPENLIST_UID:-1654}:${OPENLIST_GID:-1654}"
     logging:
       driver: json-file
       options:
@@ -912,3 +920,38 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 ```
 
 交给新智能体时，建议先按代码默认值实现，再根据实际网盘调整；不要一上来就开启删除。
+
+---
+
+## 18. 登录鉴权与反向代理
+
+### 18.1 账号
+
+- 单管理员，默认 `admin / admin`
+- 首次启动生成 `data/auth.json`，PBKDF2-SHA256（210,000 次迭代），不存明文
+- `OPENLIST_ADMIN_PASSWORD` 只在 `auth.json` 不存在时使用
+- 改密码会更新安全指纹，旧 Cookie 立即失效
+- 忘记密码：删除 `data/auth.json` 重启，恢复默认 `admin / admin`
+
+### 18.2 Cookie 与保护范围
+
+- Cookie `olc_auth`：HttpOnly、SameSite=Strict、7 天滑动
+- Secure 由 `X-Forwarded-Proto` 决定
+- DataProtection 密钥持久化到 `data/keys/`，容器重启登录态不丢
+- 公开路径：`/login.html`、`/api/auth/login`、`/api/auth/me`、`/api/health`
+- 其他页面跳登录页，API 返回 401 JSON
+- 登录失败 5 次锁定 5 分钟
+
+### 18.3 反向代理
+
+Nginx / Caddy 示例见 README，要点：
+
+- 容器默认只绑 `127.0.0.1:12882`
+- 反代传递 `Host`、`X-Forwarded-For`、`X-Forwarded-Proto`
+- HTTPS 在反代层终止
+
+### 18.4 非 root 运行
+
+- 镜像以 `app`（UID 1654）运行
+- compose 可用 `OPENLIST_UID` / `OPENLIST_GID` 覆盖
+- 宿主机 `data/` 必须对运行 UID 可写
