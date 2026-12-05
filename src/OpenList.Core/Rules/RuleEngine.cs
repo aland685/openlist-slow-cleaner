@@ -63,6 +63,13 @@ public sealed class RuleEngine
         @"(?i)(www\.[a-z0-9\-]+\.(com|net|org|cc|me|tv|la|cn|xyz|top|pw)|t66y\.com|169bbs|4096bbs|sex169|xp1024|sis001|dygang|98t\.la|489155\.com|woxav|bbqddq)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// 裸域名广告识别（不带 www 也匹配）。只用于非视频文件，避免误伤正常影片名。
+    /// </summary>
+    private static readonly Regex BareAdDomainRegex = new(
+        @"(?i)(?<![a-z0-9\-])(?:[a-z0-9][a-z0-9\-]{1,62}\.)+(?:com|net|org|cc|vip|la|xyz|top|pw|icu|shop|site|club|online|live|fun|space|website|store|app|link|ink|wang)(?![a-z0-9])",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly Regex PromoBrandRegex = new(
         @"(｜.+｜|^__|宣傳文檔|宣传文档|91制片|海角|母狗园|男娘日记|禁片天堂|萝幼社|暗黑抖阴|禁果|黄果|重口社|福利导航|福利站|吃瓜|电报群|TG群)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -167,6 +174,13 @@ public sealed class RuleEngine
         return false;
     }
 
+    /// <summary>裸域名识别，仅用于非视频文件和目录名。</summary>
+    public bool IsBareAdDomain(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        return BareAdDomainRegex.IsMatch(name);
+    }
+
     private static bool KeywordMatches(string text, string keyword)
     {
         if (string.IsNullOrEmpty(keyword)) return false;
@@ -269,8 +283,8 @@ public sealed class RuleEngine
         {
             if (IsContentImage(file, siblings, parentName))
                 return new FileVerdict(false, "", "");
-            if (adNamed)
-                return new FileVerdict(true, "广告图片", $"图片文件名命中广告词: {name}");
+            if (adNamed || IsBareAdDomain(name))
+                return new FileVerdict(true, "广告图片", $"图片文件名命中广告词/域名: {name}");
             if (parentHasMainVideo && file.Size <= SingleImageProtectBytes)
                 return new FileVerdict(true, "广告图片", "主视频旁的小体积推广图");
             return new FileVerdict(false, "", "");
@@ -279,7 +293,7 @@ public sealed class RuleEngine
         if (!_adExtensions.Contains(ext))
             return new FileVerdict(false, "", "");
 
-        if (adNamed)
+        if (adNamed || IsBareAdDomain(name))
             return new FileVerdict(true, "广告文件", $"文件名命中广告规则: {name}");
 
         if (ArchiveExts.Contains(ext) && ArchiveMaxBytes > 0 && file.Size > ArchiveMaxBytes)
@@ -298,7 +312,7 @@ public sealed class RuleEngine
             folderName.EndsWith("｜", StringComparison.Ordinal)) return true;
         if (Regex.IsMatch(folderName, @"^\d+\s*[、\[\(].*(3D|成人|电影|综合|平台|女神|体验|动漫|交友|论坛|推荐|福利).*?[\]\)]",
                 RegexOptions.IgnoreCase)) return true;
-        return IsAdName(folderName);
+        return IsAdName(folderName) || IsBareAdDomain(folderName);
     }
 
     public bool IsFakeShellFolder(string folderName, IReadOnlyList<FsItem> directItems,
@@ -317,7 +331,9 @@ public sealed class RuleEngine
         var imageCount = files.Count(f => IsImage(f.Name) && !IsScraperFile(f.Name));
         if (imageCount > 3) return false;
 
-        var adEvidence = IsAdName(folderName) || files.Any(f => IsAdName(f.Name) || _adExtensions.Contains(Path.GetExtension(f.Name)));
+        var adEvidence = IsAdName(folderName) || IsBareAdDomain(folderName) ||
+                         files.Any(f => IsAdName(f.Name) || IsBareAdDomain(f.Name) ||
+                                        _adExtensions.Contains(Path.GetExtension(f.Name)));
         return adEvidence;
     }
 
