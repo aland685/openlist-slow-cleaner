@@ -816,6 +816,8 @@ const phaseClass = {SNAPSHOT:'warn', REVIEW:'warn', DELETE:'ok', COOLDOWN:'bad',
 const statusNames = {pending:'待删', pending_review:'待复核', done:'已删', failed:'失败', skipped:'跳过'};
 
 let lastStatus = null;
+let roundTotal = 0;
+let completedRound = 0;
 async function refresh(){
   try{
     const s = await api('/api/status');
@@ -848,9 +850,20 @@ async function refresh(){
     $('queueSub').textContent = '已删 ' + fmtNum(s.queue.done) + ' · 失败 ' + fmtNum(s.queue.failed) + ' · 待复核 ' + fmtNum(s.queue.pendingReview) + ' · 跳过 ' + fmtNum(s.queue.skipped);
     $('queueCount').textContent = '待删 ' + fmtNum(s.queue.pending) + ' · 共 ' + fmtNum(s.queue.total) + ' 项';
 
-    const processed = s.queue.done + s.queue.failed + s.queue.skipped;
-    $('progressText').textContent = fmtNum(processed) + ' / ' + fmtNum(s.queue.total);
-    $('progressBar').style.width = pct(processed, s.queue.total) + '%';
+    const pending = s.queue.pending;
+    if(pending > 0){
+      if(roundTotal === 0 || pending > roundTotal) roundTotal = pending;
+      completedRound = 0;
+      const doneInRound = Math.max(0, roundTotal - pending);
+      $('progressText').textContent = fmtNum(doneInRound) + ' / ' + fmtNum(roundTotal);
+      $('progressBar').style.width = pct(doneInRound, roundTotal) + '%';
+    } else {
+      if(roundTotal > 0){ completedRound = roundTotal; roundTotal = 0; }
+      $('progressBar').style.width = '0%';
+      $('progressText').textContent = completedRound > 0
+        ? '本轮完成 · 共 ' + fmtNum(completedRound) + ' 项' + (s.queue.pendingReview > 0 ? ' · 待复核 ' + fmtNum(s.queue.pendingReview) : '')
+        : '暂无待删任务';
+    }
 
     if(s.cooldownSeconds > 0){
       $('cooldown').textContent = fmtSeconds(s.cooldownSeconds);
