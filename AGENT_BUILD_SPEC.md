@@ -828,6 +828,24 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   -t yourname/openlist-adult-cleaner:latest --push .
 ```
 
+### 13.5 GitHub Actions 与 GHCR
+
+仓库自带 `.github/workflows/docker-build.yml`：
+
+- push 到 `main`、推送 `v*` 标签或手动触发时运行
+- 构建 `linux/amd64` 与 `linux/arm64`
+- 推送到 `ghcr.io/<owner>/<repo>:latest`、标签和短 SHA
+- 使用 GitHub Actions 缓存加速
+
+GHCR 拉取版 compose：`docker-compose.ghcr.yml`
+
+```bash
+docker compose -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+首次推送后，如果包不是公开的，需要在 GitHub Packages 设置里改成 public，或先 `docker login ghcr.io`。
+
 ---
 
 ## 14. 验收测试清单
