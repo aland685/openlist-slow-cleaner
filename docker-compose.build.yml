@@ -1,5 +1,3 @@
-name: openlist-docker
-
 services:
   openlist-cleaner:
     build:
@@ -7,24 +5,9 @@ services:
       dockerfile: docker/Dockerfile
     image: openlist-adult-cleaner:latest
     container_name: openlist-cleaner
-    restart: unless-stopped
-
-    environment:
-      - TZ=Asia/Shanghai
-      - OPENLIST_DATA=/data
-      - OPENLIST_CONFIG=/data/config.json
-      - OPENLIST_AUTH_ENABLED=true
-
+    restart: always
+    ports:
+      - "12882:12882"
     volumes:
       - ./data:/data
-
-    ports:
-      - "${OPENLIST_BIND:-0.0.0.0}:12882:12882"
-
-    user: "${OPENLIST_UID:-0}:${OPENLIST_GID:-0}"
-
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    user: "0:0"

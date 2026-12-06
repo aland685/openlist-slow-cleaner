@@ -1,35 +1,11 @@
-name: openlist-docker
-
 services:
   openlist-cleaner:
-    # 默认直接拉取 GitHub Actions 构建好的多架构镜像
     image: ghcr.io/aland685/openlist-slow-cleaner:latest
     container_name: openlist-cleaner
-    restart: unless-stopped
-
-    environment:
-      - TZ=Asia/Shanghai
-      - OPENLIST_DATA=/data
-      - OPENLIST_CONFIG=/data/config.json
-      # 登录鉴权默认开启，默认账号 admin / admin，登录后请修改
-      - OPENLIST_AUTH_ENABLED=true
-      # - OPENLIST_ADMIN_PASSWORD=your-password
-      # OpenList 地址 / 账号 / 密码 / 根路径在网页面板「设置」里填写
-
-    volumes:
-      # 首次启动会自动生成 data/config.json 模板和默认关键词/扩展名
-      - ./data:/data
-
+    restart: always
     ports:
-      # 默认监听所有网卡，已启用登录鉴权；建议配合防火墙或反向代理
-      - "${OPENLIST_BIND:-0.0.0.0}:12882:12882"
-
-    # 默认 root 是为了兼容 NAS 上常见的挂载目录权限。
-    # 想用非 root：先 chown -R 1654:1654 data，再设置 OPENLIST_UID=1654 OPENLIST_GID=1654
-    user: "${OPENLIST_UID:-0}:${OPENLIST_GID:-0}"
-
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+      - "12882:12882"
+    volumes:
+      - ./data:/data
+    # 默认 root 运行，兼容 NAS 挂载目录权限；想用非 root 见 README
+    user: "0:0"

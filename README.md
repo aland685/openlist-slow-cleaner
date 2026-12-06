@@ -7,7 +7,7 @@
 
 - 运行平台：Docker / NAS，支持 `linux/amd64` 与 `linux/arm64`
 - 预构建镜像：`ghcr.io/aland685/openlist-slow-cleaner:latest`
-- 常驻方式：`restart: unless-stopped`
+- 常驻方式：`restart: always`
 - 状态面板：`http://<主机IP>:12882`，默认监听 `0.0.0.0`，已启用登录鉴权
 - 登录鉴权：默认开启，默认账号 `admin / admin`
 - 持久化目录：`./data`（首次启动自动生成配置模板、关键词、扩展名）
@@ -40,11 +40,26 @@ cd openlist-slow-cleaner
 
 ### 0.3 启动
 
+`docker-compose.yml` 就是下面这样，直接执行 `docker compose up -d` 即可：
+
+```yaml
+services:
+  openlist-cleaner:
+    image: ghcr.io/aland685/openlist-slow-cleaner:latest
+    container_name: openlist-cleaner
+    restart: always
+    ports:
+      - "12882:12882"
+    volumes:
+      - ./data:/data
+    user: "0:0"
+```
+
 ```bash
 docker compose up -d
 ```
 
-`docker compose up -d` 会自动拉取 GitHub Actions 构建好的多架构镜像，不需要手动构建、也不需要提前准备配置文件。
+会自动拉取 GitHub Actions 构建好的多架构镜像，不需要手动构建、也不需要提前准备配置文件。
 
 如果你更想先编辑配置再启动，也可以手动复制范本：
 
@@ -75,7 +90,8 @@ http://<主机IP>:12882
 
 ```bash
 sudo chown -R 1654:1654 data
-OPENLIST_UID=1654 OPENLIST_GID=1654 docker compose up -d
+# 编辑 docker-compose.yml，把 user: "0:0" 改成 user: "1654:1654"
+docker compose up -d
 ```
 
 ### 0.6 更新
@@ -177,8 +193,6 @@ environment:
 | `OPENLIST_AUTH_ENABLED` | `true` | 设为 `false` 关闭登录（只建议内网调试） |
 | `OPENLIST_ADMIN_USER` | `admin` | 初始用户名 |
 | `OPENLIST_ADMIN_PASSWORD` | `admin` | 初始密码；已有 `data/auth.json` 时忽略 |
-| `OPENLIST_BIND` | `127.0.0.1` | compose 端口绑定地址 |
-| `OPENLIST_UID` / `OPENLIST_GID` | `1654` | 容器运行 UID/GID，需要对 `./data` 有写权限 |
 | `OPENLIST_ALLOW_RESTART` | `true` | 是否允许面板「重启服务」 |
 
 密码重置：删除 `data/auth.json` 后重启容器，会重新生成初始密码（或读取 `OPENLIST_ADMIN_PASSWORD`）。
@@ -211,10 +225,10 @@ cleaner.example.com {
 说明：
 
 - 默认监听 `0.0.0.0:12882`，方便局域网直接访问；已启用登录鉴权，仍建议配合防火墙。
-- 如果只通过反向代理访问，可设 `OPENLIST_BIND=127.0.0.1`，然后 `proxy_pass http://127.0.0.1:12882`。
+- 如果只通过反向代理访问，把 compose 的 `ports` 改成 `127.0.0.1:12882:12882`，然后 `proxy_pass http://127.0.0.1:12882`。
 - 反代终止 HTTPS 后，`X-Forwarded-Proto` 会让登录 Cookie 自动带 `Secure`。
 - 可选在反代层再叠加 Basic Auth，形成双层保护。
-- 默认以 root 运行；想用非 root，先 `chown -R 1654:1654 data`，再设置 `OPENLIST_UID=1654 OPENLIST_GID=1654`。
+- 默认以 root 运行；想用非 root，先 `chown -R 1654:1654 data`，再把 compose 的 `user` 改成 `"1654:1654"`。
 
 ### 1.2 扩展名规则与重启
 
@@ -236,7 +250,7 @@ cleaner.example.com {
 重启说明：
 
 - 面板里的设置全部即时生效，不需要重启
-- 端口映射、`OPENLIST_BIND`、`TZ`、`OPENLIST_UID/GID`、`OPENLIST_AUTH_ENABLED` 和镜像更新需要重建容器
+- 端口映射、`TZ`、`user`、`OPENLIST_AUTH_ENABLED` 和镜像更新需要重建容器
 - 「设置 → 安全」里有「重启服务」按钮，用于进程级重启；环境变量类修改仍需执行：
 
 ```bash
@@ -419,7 +433,7 @@ dist/SHA256SUMS.txt
 
 ```bash
 docker load -i openlist-adult-cleaner-linux-amd64.tar
-docker run -d --name openlist-cleaner --restart unless-stopped \
+docker run -d --name openlist-cleaner --restart always \
   -p 12882:12882 -v /path/to/data:/data \
   openlist-adult-cleaner:latest
 ```

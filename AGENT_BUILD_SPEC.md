@@ -27,7 +27,7 @@
 | Web | ASP.NET Core Minimal API + 静态页面 |
 | 前端 | 原生 HTML/CSS/JS，无构建步骤 |
 | 容器 | 多阶段 Dockerfile，`linux/amd64` / `linux/arm64` |
-| 部署 | docker compose，`restart: unless-stopped` |
+| 部署 | docker compose，`restart: always` |
 | 数据 | 挂载 `/data`，JSON 文件持久化 |
 
 不依赖数据库、不依赖 Node、不需要图形界面。
@@ -800,23 +800,15 @@ services:
   openlist-cleaner:
     image: ghcr.io/<owner>/<repo>:latest
     container_name: openlist-cleaner
-    restart: unless-stopped
-    environment:
-      - TZ=Asia/Shanghai
-      - OPENLIST_DATA=/data
-      - OPENLIST_CONFIG=/data/config.json
-      - OPENLIST_AUTH_ENABLED=true
+    restart: always
+    ports:
+      - "12882:12882"
     volumes:
       - ./data:/data
-    ports:
-      - "${OPENLIST_BIND:-0.0.0.0}:12882:12882"
-    user: "${OPENLIST_UID:-0}:${OPENLIST_GID:-0}"
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    user: "0:0"
 ```
+
+首次启动由 entrypoint 自动生成 `/data/config.json`、`keywords.txt`、`extensions.txt`，空数据卷也能直接启动。
 
 本地构建用 `docker-compose.build.yml`：
 
@@ -983,22 +975,22 @@ docker compose -f docker-compose.build.yml up -d --build
 
 Nginx / Caddy 示例见 README，要点：
 
-- 容器默认监听 `0.0.0.0:12882`；只想给反代访问时设 `OPENLIST_BIND=127.0.0.1`
+- 容器默认监听 `0.0.0.0:12882`；只想给反代访问时把 ports 改成 `127.0.0.1:12882:12882`
 - 反代传递 `Host`、`X-Forwarded-For`、`X-Forwarded-Proto`
 - HTTPS 在反代层终止
 
 ### 18.4 非 root 运行
 
 - 镜像以 `app`（UID 1654）运行
-- compose 可用 `OPENLIST_UID` / `OPENLIST_GID` 覆盖
+- 想用非 root：先 `chown -R 1654:1654 data`，再把 compose 的 `user` 改成 `"1654:1654"`
 - 宿主机 `data/` 必须对运行 UID 可写
 
 ### 18.5 重启与重建
 
 - 面板设置全部热生效，保存响应统一带 `applied=hot`、`restartRequired=false`
-- `POST /api/system/restart` 先返回，再调用 `StopApplication()`，依赖 compose `restart: unless-stopped` 拉起
+- `POST /api/system/restart` 先返回，再调用 `StopApplication()`，依赖 compose `restart: always` 拉起
 - 由 `OPENLIST_ALLOW_RESTART` 控制，默认允许
-- 端口、`OPENLIST_BIND`、TZ、UID/GID、`OPENLIST_AUTH_ENABLED`、镜像更新属于容器级修改，必须重建：
+- 端口、TZ、`user`、`OPENLIST_AUTH_ENABLED`、镜像更新属于容器级修改，必须重建：
 
 ```bash
 docker compose up -d --force-recreate
