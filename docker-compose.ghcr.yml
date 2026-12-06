@@ -1,0 +1,25 @@
+name: openlist-docker-ghcr
+
+services:
+  openlist-cleaner:
+    image: ghcr.io/aland685/openlist-slow-cleaner:latest
+    container_name: openlist-cleaner
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+      - OPENLIST_DATA=/data
+      - OPENLIST_CONFIG=/data/config.json
+      - OPENLIST_AUTH_ENABLED=true
+      # - OPENLIST_ADMIN_PASSWORD=your-password
+    volumes:
+      - ./data:/data
+    ports:
+      # 默认只绑本机回环，交给反向代理对外提供；需要局域网直连时设 OPENLIST_BIND=0.0.0.0
+      - "${OPENLIST_BIND:-127.0.0.1}:12882:12882"
+    # 非 root 运行；NAS 上如果 data 目录属主不同，用 OPENLIST_UID/OPENLIST_GID 覆盖
+    user: "${OPENLIST_UID:-1654}:${OPENLIST_GID:-1654}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

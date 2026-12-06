@@ -1,13 +1,98 @@
 # OpenList Adult Cleaner — Docker/NAS 慢速删除版
 
+![Build](https://github.com/aland685/openlist-slow-cleaner/actions/workflows/docker-build.yml/badge.svg)
+
 按 `DOCKER_MODE_BLUEPRINT.md` 实现的可常驻 Docker 服务：**先快照、再生成队列、最后低频慢速删除**。  
 默认 `delete.enabled=false`，第一次启动只会扫描和建队列，不会删除任何文件。
 
 - 运行平台：Docker / NAS，支持 `linux/amd64` 与 `linux/arm64`
+- 预构建镜像：`ghcr.io/aland685/openlist-slow-cleaner:latest`
 - 常驻方式：`restart: unless-stopped`
 - 状态面板：默认只监听 `127.0.0.1:12882`，建议用反向代理对外提供
-- 登录鉴权：默认开启，首次密码看容器日志或由环境变量指定
+- 登录鉴权：默认开启，默认账号 `admin / admin`
 - 持久化目录：`./data`（配置、索引、队列、状态、日志、审计、账号）
+
+---
+
+## 0. 安装（Docker Compose）
+
+### 0.1 前置条件
+
+- Docker Engine 24+（含 Buildx）
+- Docker Compose v2（`docker compose version` 可用）
+
+Debian / Ubuntu 安装示例：
+
+```bash
+curl -fsSL https://get.docker.com | sh
+sudo usermod -aG docker "$USER"
+# 重新登录后生效
+```
+
+### 0.2 获取项目
+
+```bash
+git clone https://github.com/aland685/openlist-slow-cleaner.git
+cd openlist-slow-cleaner
+mkdir -p data
+cp data/config.example.json data/config.json
+```
+
+### 0.3 启动
+
+方式 A：使用 GitHub Actions 构建好的镜像（推荐）
+
+```bash
+docker compose -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+如果 GHCR 包还不是公开的，先登录：
+
+```bash
+echo "<你的 GitHub Token>" | docker login ghcr.io -u aland685 --password-stdin
+```
+
+方式 B：本地构建
+
+```bash
+docker compose up -d --build
+```
+
+### 0.4 首次访问
+
+```text
+http://127.0.0.1:12882
+默认账号：admin / admin
+```
+
+登录后立刻在「设置 → 安全」修改密码，再在「连接」里填 OpenList 地址、账号、密码、根路径。
+
+### 0.5 数据目录权限
+
+容器以 UID `1654` 运行。Linux/NAS 上如果 `data` 目录不可写：
+
+```bash
+sudo chown -R 1654:1654 data
+# 或在 .env 里设置
+# OPENLIST_UID=1000
+# OPENLIST_GID=1000
+```
+
+### 0.6 更新
+
+```bash
+# GHCR 镜像
+docker compose -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.ghcr.yml up -d
+
+# 本地构建
+git pull
+docker compose up -d --build
+```
+
+> GitHub Actions 会在 push 到 `main`、推送 `v*` 标签或手动触发时，自动构建并推送
+> `linux/amd64` 与 `linux/arm64` 镜像到 GHCR。
 
 ---
 
