@@ -600,7 +600,7 @@ POST /api/fs/remove { dir, names }
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/status` | 阶段、队列、计数、冷却、日志 |
-| GET | `/api/queue?status=&limit=` | 队列，limit 1–5000 |
+| GET | `/api/queue?page=&pageSize=&status=` | 分页队列，返回 items/total/page/totalPages；不带 page 时兼容旧数组 |
 | GET | `/api/logs?limit=` | 最近日志 |
 | POST | `/api/pause` | 暂停 |
 | POST | `/api/resume` | 继续 |
@@ -1026,3 +1026,10 @@ docker compose up -d --force-recreate
 ```
 
 - 前端在重启时显示遮罩并轮询 `/api/health`，恢复后自动刷新
+
+---
+
+## 19. License
+
+本项目使用 GNU Affero General Public License v3.0（AGPL-3.0），完整文本见 `LICENSE`。
+通过网络提供服务时，需要按 AGPL-3.0 公开对应源代码。

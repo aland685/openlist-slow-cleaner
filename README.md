@@ -374,7 +374,7 @@ while pending:
 |---|---|
 | `GET /api/health` | 健康检查 |
 | `GET /api/status` | 阶段、队列、今日/小时计数、冷却、日志 |
-| `GET /api/queue?status=pending&limit=200` | 队列 |
+| `GET /api/queue?page=1&pageSize=20&status=pending` | 分页队列，返回 `items/total/page/totalPages`；不带 `page` 时兼容旧的数组返回 |
 | `POST /api/pause` | 暂停 |
 | `POST /api/resume` | 继续 |
 | `POST /api/scan` | 立即扫描（扫描/复核完成后才继续删除） |
@@ -546,3 +546,13 @@ MOCK_RISK=1 python3 tests/mock_openlist.py
 - 面板默认账号 `admin` / `admin`，请登录后立即在「设置 → 安全」修改密码，再通过 HTTPS 反向代理对外提供。
 - 默认 `activeHours` 为凌晨 `02:00-06:00`；如需全天执行，把数组设为 `[]`。
 - 默认根路径是 `/115网盘/国产`，请按自己的网盘结构调整。
+
+---
+
+## 13. License
+
+本项目使用 **GNU Affero General Public License v3.0（AGPL-3.0）**。
+
+- 完整文本见 [LICENSE](LICENSE)
+- 如果你修改本项目并通过网络提供服务，需要按 AGPL-3.0 公开对应的源代码
+- 引用或分发时请保留版权与许可证声明

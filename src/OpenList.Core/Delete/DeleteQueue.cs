@@ -65,7 +65,7 @@ public sealed class DeleteQueue
         }
     }
 
-    public List<QueueItem> Query(string? status = null, int limit = 200)
+    public List<QueueItem> Query(string? status = null, int limit = 200, int offset = 0)
     {
         lock (_sync)
         {
@@ -74,9 +74,21 @@ public sealed class DeleteQueue
                 query = query.Where(i => string.Equals(i.Status, status, StringComparison.OrdinalIgnoreCase));
             return query
                 .OrderByDescending(i => i.CreatedAt)
+                .ThenBy(i => i.Path, StringComparer.Ordinal)
+                .Skip(Math.Max(0, offset))
                 .Take(Math.Clamp(limit, 1, 5000))
                 .Select(i => i.Clone())
                 .ToList();
+        }
+    }
+
+    public int Count(string? status = null)
+    {
+        lock (_sync)
+        {
+            if (string.IsNullOrWhiteSpace(status)) return _file.Items.Count;
+            return _file.Items.Count(i =>
+                string.Equals(i.Status, status, StringComparison.OrdinalIgnoreCase));
         }
     }
 

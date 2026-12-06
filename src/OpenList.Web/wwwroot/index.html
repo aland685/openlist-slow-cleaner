@@ -136,6 +136,14 @@ select{height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line-
 select:focus{border-color:var(--amber)}
 
 .table-wrap{max-height:560px;overflow:auto;border-top:1px solid var(--line)}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-top:1px solid var(--line);flex-wrap:wrap}
+.pager-info{color:var(--muted);font-size:12px}
+.pager-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pager-controls .btn{height:32px;padding:0 10px;font-size:12px}
+.pager-jump{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.pager-jump input{width:64px;height:32px;background:#0a1018;border:1px solid var(--line-2);border-radius:7px;color:var(--text);padding:0 8px;font-size:12px;outline:none}
+.pager-jump input:focus{border-color:var(--amber)}
+.pager-controls select{height:32px;font-size:12px}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:10px 14px;font-size:12.5px;border-bottom:1px solid rgba(29,43,60,.65);vertical-align:top}
 th{position:sticky;top:0;z-index:1;background:#0b121c;color:var(--dim);font-weight:500;white-space:nowrap}
@@ -408,11 +416,6 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
               <option value="skipped">跳过</option>
               <option value="done">已删</option>
             </select>
-            <select id="queueLimit" onchange="onQueueLimitChange()">
-              <option value="20">20 条</option>
-              <option value="50">50 条</option>
-              <option value="100">100 条</option>
-            </select>
             <span id="queueUpdated" class="meta">-</span>
           </div>
         </div>
@@ -421,6 +424,25 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
             <thead><tr><th>状态</th><th>类型</th><th>路径</th><th class="cell-hide-sm">原因</th><th class="cell-hide-sm">尝试</th><th>操作</th></tr></thead>
             <tbody id="queueBody"><tr><td colspan="6" class="empty">暂无队列</td></tr></tbody>
           </table>
+        </div>
+        <div class="pager">
+          <div class="pager-info" id="queuePageInfo">-</div>
+          <div class="pager-controls">
+            <button class="btn ghost" id="pageFirst" onclick="goQueuePage(1)">首页</button>
+            <button class="btn ghost" id="pagePrev" onclick="queuePrev()">上一页</button>
+            <label class="pager-jump">第
+              <input id="queuePageInput" type="number" min="1" onkeydown="if(event.key==='Enter') jumpQueuePage()">
+              页
+            </label>
+            <button class="btn ghost" onclick="jumpQueuePage()">跳转</button>
+            <button class="btn ghost" id="pageNext" onclick="queueNext()">下一页</button>
+            <button class="btn ghost" id="pageLast" onclick="queueLast()">末页</button>
+            <select id="queueLimit" onchange="onQueueLimitChange()">
+              <option value="20">20 条/页</option>
+              <option value="50">50 条/页</option>
+              <option value="100">100 条/页</option>
+            </select>
+          </div>
         </div>
       </section>
       </div>
@@ -963,6 +985,9 @@ function renderLogs(lines){
 let queueLimit = 20;
 let queueStatus = '';
 let queueRequestId = 0;
+let queuePage = 1;
+let queueTotal = 0;
+let queueTotalPages = 1;
 let extensionRules = [];
 
 const videoExts = new Set(['.mp4', '.mkv', '.avi', '.ts', '.flv', '.rmvb', '.wmv', '.mov', '.m2ts', '.iso', '.m4v', '.mpg', '.mpeg']);
@@ -996,20 +1021,59 @@ function switchView(name){
 
 function onQueueLimitChange(){
   queueLimit = +$('queueLimit').value;
+  queuePage = 1;
   refreshQueue();
 }
 function onQueueFilterChange(){
   queueStatus = $('queueStatus').value;
+  queuePage = 1;
   refreshQueue();
 }
 
+function updatePager(){
+  $('queuePageInfo').textContent = `第 ${queuePage} / ${queueTotalPages} 页 · 共 ${fmtNum(queueTotal)} 项`;
+  const input = $('queuePageInput');
+  input.max = String(queueTotalPages);
+  input.value = String(queuePage);
+  $('pageFirst').disabled = queuePage <= 1;
+  $('pagePrev').disabled = queuePage <= 1;
+  $('pageNext').disabled = queuePage >= queueTotalPages;
+  $('pageLast').disabled = queuePage >= queueTotalPages;
+}
+function goQueuePage(p){
+  const target = Math.min(Math.max(1, Number(p) || 1), queueTotalPages);
+  if(target === queuePage){ updatePager(); return; }
+  queuePage = target;
+  refreshQueue();
+}
+function queuePrev(){ goQueuePage(queuePage - 1); }
+function queueNext(){ goQueuePage(queuePage + 1); }
+function queueLast(){ goQueuePage(queueTotalPages); }
+function jumpQueuePage(){
+  const raw = $('queuePageInput').value.trim();
+  const p = Number(raw);
+  if(!raw || !Number.isFinite(p) || p < 1){
+    toast('请输入有效的页码', 'bad');
+    return;
+  }
+  goQueuePage(Math.floor(p));
+}
+
 async function refreshQueue(){
-  if(!$('view-queue').classList.contains('active')) return;
+  if(!$('view-queue').classList.contains('active')) return 0;
   const requestId = ++queueRequestId;
   try{
-    const qs = '/api/queue?limit=' + queueLimit + (queueStatus ? '&status=' + encodeURIComponent(queueStatus) : '');
-    const items = await api(qs);
-    if(requestId !== queueRequestId) return;
+    const qs = '/api/queue?page=' + queuePage + '&pageSize=' + queueLimit +
+               (queueStatus ? '&status=' + encodeURIComponent(queueStatus) : '');
+    const data = await api(qs);
+    if(requestId !== queueRequestId) return 0;
+    const items = Array.isArray(data) ? data : (data.items || []);
+    if(!Array.isArray(data)){
+      queueTotal = data.total || 0;
+      queueTotalPages = data.totalPages || 1;
+      queuePage = data.page || 1;
+    }
+
     const body = $('queueBody');
     if(!items.length){
       body.innerHTML = '<tr><td colspan="6" class="empty">没有符合条件的队列项</td></tr>';
@@ -1037,7 +1101,9 @@ async function refreshQueue(){
       });
     }
     $('queueUpdated').textContent = '显示 ' + items.length + ' 条 · ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
-  }catch(e){ /* 下一轮重试 */ }
+    updatePager();
+    return items.length;
+  }catch(e){ return 0; }
 }
 
 async function skipQueueItem(path){
@@ -1047,7 +1113,11 @@ async function skipQueueItem(path){
     const r = await api('/api/queue/skip', {method:'POST', body: JSON.stringify({path})});
     if(!r.ok) toast(r.message, 'bad');
     else toast('已忽略该项', 'ok');
-    await refreshQueue();
+    const left = await refreshQueue();
+    if(left === 0 && queuePage > 1){
+      queuePage--;
+      await refreshQueue();
+    }
     await refresh();
   }catch(e){
     toast('操作失败：' + e.message, 'bad');

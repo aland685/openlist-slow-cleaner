@@ -181,10 +181,29 @@ app.MapGet("/api/status", () =>
     }, JsonFile.Options);
 });
 
-app.MapGet("/api/queue", (string? status, int? limit) =>
+app.MapGet("/api/queue", (string? status, int? limit, int? page, int? pageSize) =>
 {
-    var items = runtime.Queue.Query(status, limit ?? 200);
-    return Results.Json(items, JsonFile.Options);
+    // 不带 page/pageSize 时保持旧的数组返回，兼容已有调用。
+    if (page == null && pageSize == null)
+    {
+        var legacy = runtime.Queue.Query(status, limit ?? 200);
+        return Results.Json(legacy, JsonFile.Options);
+    }
+
+    var size = Math.Clamp(pageSize ?? limit ?? 20, 1, 200);
+    var total = runtime.Queue.Count(status);
+    var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)size));
+    var current = Math.Clamp(page ?? 1, 1, totalPages);
+    var items = runtime.Queue.Query(status, size, (current - 1) * size);
+
+    return Results.Json(new
+    {
+        items,
+        total,
+        page = current,
+        pageSize = size,
+        totalPages
+    }, JsonFile.Options);
 });
 
 app.MapGet("/api/logs", (int? limit) =>
