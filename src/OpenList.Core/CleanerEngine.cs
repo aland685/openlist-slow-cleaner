@@ -13,6 +13,7 @@ public sealed class CleanerEngine
     private readonly Scanner _scanner;
     private readonly Reviewer _reviewer;
     private readonly BatchDeleter _deleter;
+    private readonly Renamer _renamer;
     private readonly DeleteQueue _queue;
     private readonly Governor _governor;
     private readonly IndexStore _index;
@@ -20,14 +21,16 @@ public sealed class CleanerEngine
     private readonly AppLogger _log;
     private DateTimeOffset _lastFirstRunNotice = DateTimeOffset.MinValue;
     private DateTimeOffset _lastLimitNotice = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastRenameAt = DateTimeOffset.MinValue;
 
     public CleanerEngine(AppConfig config, Scanner scanner, Reviewer reviewer, BatchDeleter deleter,
-        DeleteQueue queue, Governor governor, IndexStore index, StatusService status, AppLogger log)
+        Renamer renamer, DeleteQueue queue, Governor governor, IndexStore index, StatusService status, AppLogger log)
     {
         _config = config;
         _scanner = scanner;
         _reviewer = reviewer;
         _deleter = deleter;
+        _renamer = renamer;
         _queue = queue;
         _governor = governor;
         _index = index;
@@ -67,6 +70,7 @@ public sealed class CleanerEngine
                         _status.SetPhase("REVIEW");
                         _log.Info("收到重算队列请求（使用现有快照，不重新扫盘）");
                         await _reviewer.ReviewAsync(ct).ConfigureAwait(false);
+                        await MaybeRenameAsync(ct).ConfigureAwait(false);
                         _status.SetPhase("IDLE");
                     }
                 }
@@ -90,11 +94,13 @@ public sealed class CleanerEngine
                     _status.SetPhase("REVIEW");
                     _log.Info("开始 REVIEW（根据快照生成待删队列）");
                     await _reviewer.ReviewAsync(ct).ConfigureAwait(false);
+                    await MaybeRenameAsync(ct).ConfigureAwait(false);
                     _status.SetPhase("IDLE");
                 }
 
                 if (!_config.Delete.Enabled)
                 {
+                    await MaybeRenameAsync(ct).ConfigureAwait(false);
                     _status.SetPhase("IDLE");
                     await WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                     continue;
@@ -146,6 +152,7 @@ public sealed class CleanerEngine
 
                 if (_queue.PendingCount == 0)
                 {
+                    await MaybeRenameAsync(ct).ConfigureAwait(false);
                     _status.SetPhase("IDLE");
                     await WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
                     continue;
@@ -153,6 +160,7 @@ public sealed class CleanerEngine
 
                 _status.SetPhase("DELETE");
                 await DeleteLoopAsync(ct).ConfigureAwait(false);
+                await MaybeRenameAsync(ct).ConfigureAwait(false);
                 _status.SetPhase("IDLE");
                 await WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
             }
@@ -250,6 +258,18 @@ public sealed class CleanerEngine
                     return;
             }
         }
+    }
+
+    private async Task MaybeRenameAsync(CancellationToken ct)
+    {
+        if (!_config.Safety.RenameLargeFiles) return;
+        if (_queue.PendingCount > 0) return;
+        if (DateTimeOffset.Now - _lastRenameAt < TimeSpan.FromMinutes(10)) return;
+
+        _lastRenameAt = DateTimeOffset.Now;
+        var result = await _renamer.RunAsync(ct).ConfigureAwait(false);
+        if (result.Renamed > 0)
+            _log.Info($"自动净化文件名: {result.Renamed} 项");
     }
 
     private async Task WaitAsync(TimeSpan duration, CancellationToken ct)

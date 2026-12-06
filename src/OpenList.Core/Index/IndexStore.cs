@@ -1,3 +1,4 @@
+using OpenList.Core.Api;
 using OpenList.Core.Models;
 
 namespace OpenList.Core.Index;
@@ -93,8 +94,30 @@ public sealed class IndexStore
         }
     }
 
-    public List<FsItem> ChildrenOf(string dir)
+    /// <summary>批量更新改名后的索引路径，只落盘一次。</summary>
+    public int ApplyRenames(IReadOnlyDictionary<string, string> renames)
     {
+        lock (_sync)
+        {
+            if (_snapshot == null || renames.Count == 0) return 0;
+            var changed = 0;
+            foreach (var item in _snapshot.Items)
+            {
+                if (!renames.TryGetValue(item.Path, out var newName)) continue;
+                item.Name = newName;
+                item.Path = OpenListClient.Combine(item.Parent, newName);
+                changed++;
+            }
+            if (changed > 0)
+            {
+                JsonFile.Save(_path, _snapshot);
+                _log.Info($"索引已更新改名 {changed} 项");
+            }
+            return changed;
+        }
+    }
+
+    public List<FsItem> ChildrenOf(string dir)    {
         lock (_sync)
         {
             if (_snapshot == null) return new List<FsItem>();

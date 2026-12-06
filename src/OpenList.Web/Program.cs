@@ -410,6 +410,33 @@ app.MapPost("/api/extensions", (ExtensionsRequest req) =>
     }, JsonFile.Options);
 });
 
+app.MapGet("/api/rename/preview", (int? limit) =>
+{
+    var items = runtime.Renamer.Preview(limit ?? 30)
+        .Select(c => new { path = c.Path, oldName = c.OldName, newName = c.NewName, size = c.Size })
+        .ToList();
+    return Results.Json(new
+    {
+        minSizeMb = runtime.Config.Safety.RenameMinSizeMb,
+        count = items.Count,
+        items
+    }, JsonFile.Options);
+});
+
+app.MapPost("/api/rename", async (CancellationToken ct) =>
+{
+    var result = await runtime.Renamer.RunAsync(ct);
+    return Results.Json(new
+    {
+        ok = true,
+        renamed = result.Renamed,
+        skipped = result.Skipped,
+        failed = result.Failed,
+        messages = result.Messages,
+        message = $"净化完成：成功 {result.Renamed} 项，失败 {result.Failed} 项"
+    }, JsonFile.Options);
+});
+
 app.MapGet("/api/fs/browse", (string? path) =>
 {
     if (runtime.Index.Current == null)
@@ -775,6 +802,9 @@ static string? ApplyRequest(AppConfig target, ConfigUpdateRequest req)
     if (req.DeleteAllSmallFolders is bool allSmallFolders) target.Safety.DeleteAllSmallFolders = allSmallFolders;
     if (req.AllSmallFolderMaxMb is long allSmallMb) target.Safety.AllSmallFolderMaxMb = allSmallMb;
     if (req.AllSmallFolderMinFiles is int allSmallCount) target.Safety.AllSmallFolderMinFiles = allSmallCount;
+    if (req.RenameLargeFiles is bool renameLarge) target.Safety.RenameLargeFiles = renameLarge;
+    if (req.RenameMinSizeMb is long renameMb) target.Safety.RenameMinSizeMb = renameMb;
+    if (req.RenameRemoveBracketCodes is bool renameBrackets) target.Safety.RenameRemoveBracketCodes = renameBrackets;
 
     if (req.ActiveHours != null)
     {

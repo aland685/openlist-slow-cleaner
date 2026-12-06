@@ -27,6 +27,7 @@ public sealed class AppRuntime : IDisposable
     public Scanner Scanner { get; }
     public Reviewer Reviewer { get; }
     public BatchDeleter Deleter { get; }
+    public Renamer Renamer { get; }
     public CleanerEngine Engine { get; }
 
     private readonly object _configSync = new();
@@ -51,7 +52,8 @@ public sealed class AppRuntime : IDisposable
         Scanner = new Scanner(config, Client, Rules, Index, logger, Status);
         Reviewer = new Reviewer(config, Rules, Index, Queue, Manual, Client, logger, Status);
         Deleter = new BatchDeleter(config, Client, Queue, Index, Governor, Journal, logger, Status);
-        Engine = new CleanerEngine(config, Scanner, Reviewer, Deleter, Queue, Governor, Index, Status, logger);
+        Renamer = new Renamer(config, Client, Index, Queue, Journal, logger);
+        Engine = new CleanerEngine(config, Scanner, Reviewer, Deleter, Renamer, Queue, Governor, Index, Status, logger);
     }
 
     public static AppRuntime Create(string? dataDir = null)

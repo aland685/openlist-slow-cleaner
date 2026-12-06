@@ -44,4 +44,7 @@ public sealed class ConfigUpdateRequest
     public bool? DeleteAllSmallFolders { get; set; }
     public long? AllSmallFolderMaxMb { get; set; }
     public int? AllSmallFolderMinFiles { get; set; }
+    public bool? RenameLargeFiles { get; set; }
+    public long? RenameMinSizeMb { get; set; }
+    public bool? RenameRemoveBracketCodes { get; set; }
 }

@@ -1,0 +1,121 @@
+using OpenList.Core.Api;
+using OpenList.Core.Delete;
+using OpenList.Core.Index;
+using OpenList.Core.Models;
+using OpenList.Core.Rules;
+using OpenList.Core.Safety;
+
+namespace OpenList.Core.Services;
+
+public sealed record RenameCandidate(string Path, string OldName, string NewName, long Size);
+
+public sealed record RenameResult(int Renamed, int Skipped, int Failed, IReadOnlyList<string> Messages);
+
+/// <summary>
+/// 文件名净化：只重命名大于阈值、且不在待删队列里的文件。
+/// </summary>
+public sealed class Renamer
+{
+    private readonly AppConfig _config;
+    private readonly OpenListClient _client;
+    private readonly IndexStore _index;
+    private readonly DeleteQueue _queue;
+    private readonly Journal _journal;
+    private readonly AppLogger _log;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public Renamer(AppConfig config, OpenListClient client, IndexStore index, DeleteQueue queue,
+        Journal journal, AppLogger log)
+    {
+        _config = config;
+        _client = client;
+        _index = index;
+        _queue = queue;
+        _journal = journal;
+        _log = log;
+    }
+
+    public IReadOnlyList<RenameCandidate> Preview(int limit = 50)
+    {
+        return BuildCandidates().Take(Math.Clamp(limit, 1, 500)).ToList();
+    }
+
+    public async Task<RenameResult> RunAsync(CancellationToken ct)
+    {
+        if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false))
+            return new RenameResult(0, 0, 0, new[] { "已有净化任务在运行" });
+
+        try
+        {
+            var candidates = BuildCandidates();
+            if (candidates.Count == 0)
+                return new RenameResult(0, 0, 0, Array.Empty<string>());
+
+            var renamed = new Dictionary<string, string>(StringComparer.Ordinal);
+            var errors = new List<string>();
+
+            foreach (var candidate in candidates)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    await _client.RenameAsync(candidate.Path, candidate.NewName, ct).ConfigureAwait(false);
+                    renamed[candidate.Path] = candidate.NewName;
+                    _journal.Write("RENAME", candidate.Path, "ok", candidates.Count,
+                        $"-> {candidate.NewName}");
+                    _log.Info($"改名成功: {candidate.OldName} -> {candidate.NewName}");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    errors.Add($"{candidate.Path}: {ex.Message}");
+                    _journal.Write("RENAME", candidate.Path, "error", candidates.Count, ex.Message);
+                    _log.Warn($"改名失败: {candidate.Path} | {ex.Message}");
+                }
+            }
+
+            _index.ApplyRenames(renamed);
+            var result = new RenameResult(
+                renamed.Count,
+                Math.Max(0, candidates.Count - renamed.Count - errors.Count),
+                errors.Count,
+                errors.Take(20).ToList());
+            _log.Info($"文件名净化完成: 成功 {result.Renamed}, 失败 {result.Failed}");
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private List<RenameCandidate> BuildCandidates()
+    {
+        var snapshot = _index.Current;
+        if (snapshot == null) return new List<RenameCandidate>();
+
+        var minBytes = _config.Safety.RenameMinSizeMb * 1024L * 1024L;
+        var removeBrackets = _config.Safety.RenameRemoveBracketCodes;
+
+        var siblings = snapshot.Items
+            .GroupBy(i => i.Parent, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => new HashSet<string>(g.Select(x => x.Name), StringComparer.OrdinalIgnoreCase),
+                StringComparer.Ordinal);
+
+        var result = new List<RenameCandidate>();
+        foreach (var item in snapshot.Items)
+        {
+            if (item.IsDir || item.Size < minBytes) continue;
+
+            var newName = NameCleaner.Clean(item.Name, removeBrackets);
+            if (string.Equals(newName, item.Name, StringComparison.Ordinal)) continue;
+            if (_queue.IsPending(item.Path)) continue;
+            if (siblings.TryGetValue(item.Parent, out var names) && names.Contains(newName)) continue;
+
+            result.Add(new RenameCandidate(item.Path, item.Name, newName, item.Size));
+        }
+
+        return result;
+    }
+}

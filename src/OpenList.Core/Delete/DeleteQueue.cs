@@ -40,6 +40,16 @@ public sealed class DeleteQueue
         get { lock (_sync) return _file.Items.Count(i => i.Status == QueueStatus.Pending); }
     }
 
+    public bool IsPending(string path)
+    {
+        lock (_sync)
+        {
+            return _file.Items.Any(i =>
+                string.Equals(i.Path, path, StringComparison.Ordinal) &&
+                (i.Status == QueueStatus.Pending || i.Status == QueueStatus.PendingReview));
+        }
+    }
+
     public DateTimeOffset? NextPendingAt
     {
         get

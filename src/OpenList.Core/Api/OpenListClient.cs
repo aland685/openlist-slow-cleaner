@@ -213,6 +213,19 @@ public sealed class OpenListClient : IDisposable
         return await PostAsync("/api/fs/get", body, auth: true, write: false, ct).ConfigureAwait(false);
     }
 
+    /// <summary>重命名文件或目录。path 是完整旧路径，newName 是新名字（不含父目录）。</summary>
+    public async Task RenameAsync(string path, string newName, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("重命名路径不能为空", nameof(path));
+        if (string.IsNullOrWhiteSpace(newName) ||
+            newName.Contains('/') || newName.Contains('\\'))
+            throw new ArgumentException($"非法的重命名目标: {newName}", nameof(newName));
+
+        var body = new { path, name = newName };
+        await PostAsync("/api/fs/rename", body, auth: true, write: true, ct).ConfigureAwait(false);
+    }
+
     public static string Combine(string dir, string name)
     {
         if (dir == "/") return "/" + name;

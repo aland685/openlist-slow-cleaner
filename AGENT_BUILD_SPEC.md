@@ -139,6 +139,9 @@ OpenList-Docker/
     "allSmallFolderMaxMb": 50,
     "allSmallFolderMinFiles": 1,
     "archiveMaxFileSizeMb": 100,
+    "renameLargeFiles": false,
+    "renameMinSizeMb": 100,
+    "renameRemoveBracketCodes": false,
     "keywordsFile": "keywords.txt",
     "extensionsFile": "extensions.txt",
     "snapshotMinAgeMinutes": 10
@@ -180,6 +183,9 @@ OpenList-Docker/
 | `safety.allSmallFolderMaxMb` | 50 | 1–100000 | 小文件目录单文件上限 |
 | `safety.allSmallFolderMinFiles` | 1 | 1–100000 | 小文件目录最少文件数 |
 | `safety.archiveMaxFileSizeMb` | 100 | 0–1000000 | 压缩包允许删除的最大体积，0 表示不限制 |
+| `safety.renameLargeFiles` | false | - | 队列清空后自动净化大文件名 |
+| `safety.renameMinSizeMb` | 100 | 0–1000000 | 只净化大于等于该体积的文件 |
+| `safety.renameRemoveBracketCodes` | false | - | 同时移除【纯英文推广码】 |
 | `safety.snapshotMinAgeMinutes` | 10 | 0–1440 | 快照建立后多久才允许删 |
 
 ### 3.3 环境变量覆盖
@@ -470,6 +476,27 @@ ComputeAllSmall(dir):
 
 > 这条规则不看广告特征，会删除正常短视频合集和图片文件夹，默认开启是产品选择，必须在设置页明确提示风险。
 
+### 7.6 文件名净化
+
+只重命名，不删除。候选条件：
+
+- 索引中的文件（不是目录）
+- `size >= renameMinSizeMb`
+- 不在 `pending` / `pending_review` 队列里
+- 净化后名字不同，且不与同目录其他条目冲突
+
+算法：
+
+1. 分离扩展名
+2. 移除裸域名（com / net / vip / cc 等）
+3. 移除 `@`
+4. 可选移除 `【纯英文推广码】`
+5. 去掉开头的前缀符号和表情
+6. 只有确实移除了广告内容才改名；仅多空格/结尾符号不改
+7. 结果为空、过短、超过 240 字符或同名 → 跳过
+
+改名成功后更新 `index.json` 并写 `journal.jsonl`（`op=RENAME`）。删除队列清空后自动执行，也可通过 API 手动预览/执行。
+
 ---
 
 ## 8. 队列生成 Reviewer
@@ -589,6 +616,8 @@ POST /api/fs/remove { dir, names }
 | GET | `/api/fs/browse?path=` | 从快照浏览文件夹 |
 | POST | `/api/queue/skip` | 忽略队列中的某一项 |
 | GET/POST | `/api/extensions` | 扩展名三态规则与压缩包上限 |
+| GET | `/api/rename/preview` | 预览可净化的文件名 |
+| POST | `/api/rename` | 执行文件名净化（只改名不删除） |
 | GET | `/api/system/info` | 端口、UID、时区、版本、重启开关 |
 | POST | `/api/system/restart` | 进程自重启（需登录） |
 | POST | `/api/auth/login` | 登录，写 HttpOnly Cookie |

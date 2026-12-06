@@ -56,6 +56,10 @@
     "deleteAllSmallFolders": true,
     "allSmallFolderMaxMb": 50,
     "allSmallFolderMinFiles": 1,
+    "archiveMaxFileSizeMb": 100,
+    "renameLargeFiles": false,
+    "renameMinSizeMb": 100,
+    "renameRemoveBracketCodes": false,
     "keywordsFile": "keywords.txt",
     "extensionsFile": "extensions.txt",
     "snapshotMinAgeMinutes": 10

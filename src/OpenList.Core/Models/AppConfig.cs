@@ -93,6 +93,9 @@ public sealed class AppConfig
             AllSmallFolderMaxMb = Safety.AllSmallFolderMaxMb,
             AllSmallFolderMinFiles = Safety.AllSmallFolderMinFiles,
             ArchiveMaxFileSizeMb = Safety.ArchiveMaxFileSizeMb,
+            RenameLargeFiles = Safety.RenameLargeFiles,
+            RenameMinSizeMb = Safety.RenameMinSizeMb,
+            RenameRemoveBracketCodes = Safety.RenameRemoveBracketCodes,
             KeywordsFile = Safety.KeywordsFile,
             ExtensionsFile = Safety.ExtensionsFile,
             SnapshotMinAgeMinutes = Safety.SnapshotMinAgeMinutes
@@ -146,6 +149,9 @@ public sealed class AppConfig
         Safety.AllSmallFolderMaxMb = other.Safety.AllSmallFolderMaxMb;
         Safety.AllSmallFolderMinFiles = other.Safety.AllSmallFolderMinFiles;
         Safety.ArchiveMaxFileSizeMb = other.Safety.ArchiveMaxFileSizeMb;
+        Safety.RenameLargeFiles = other.Safety.RenameLargeFiles;
+        Safety.RenameMinSizeMb = other.Safety.RenameMinSizeMb;
+        Safety.RenameRemoveBracketCodes = other.Safety.RenameRemoveBracketCodes;
         Safety.KeywordsFile = other.Safety.KeywordsFile;
         Safety.ExtensionsFile = other.Safety.ExtensionsFile;
         Safety.SnapshotMinAgeMinutes = other.Safety.SnapshotMinAgeMinutes;
@@ -202,6 +208,7 @@ public sealed class AppConfig
         Safety.AllSmallFolderMaxMb = Math.Clamp(Safety.AllSmallFolderMaxMb, 1, 100_000);
         Safety.AllSmallFolderMinFiles = Math.Clamp(Safety.AllSmallFolderMinFiles, 1, 100_000);
         Safety.ArchiveMaxFileSizeMb = Math.Clamp(Safety.ArchiveMaxFileSizeMb, 0, 1_000_000);
+        Safety.RenameMinSizeMb = Math.Clamp(Safety.RenameMinSizeMb, 0, 1_000_000);
     }
 
     public static string NormalizePath(string path)
@@ -276,6 +283,15 @@ public sealed class SafetyConfig
 
     /// <summary>压缩包（zip/rar/7z 等）允许删除的最大体积，0 表示不限制。</summary>
     public long ArchiveMaxFileSizeMb { get; set; } = 100;
+
+    /// <summary>删除队列清空后，自动净化大文件名（移除广告域名、@、前缀符号）。</summary>
+    public bool RenameLargeFiles { get; set; }
+
+    /// <summary>只净化大于等于该体积的文件（MB）。</summary>
+    public long RenameMinSizeMb { get; set; } = 100;
+
+    /// <summary>同时移除【ev168888】这类纯英文推广码。</summary>
+    public bool RenameRemoveBracketCodes { get; set; }
 
     /// <summary>关键词文件。相对路径以数据目录为基准。留空使用内置词库。</summary>
     public string? KeywordsFile { get; set; } = "keywords.txt";
