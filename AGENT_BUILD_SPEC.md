@@ -759,18 +759,23 @@ RUN dotnet publish src/OpenList.Web/OpenList.Web.csproj -c Release -o /app /p:Us
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY --from=build /app .
+COPY docker/entrypoint.sh /app/entrypoint.sh
+COPY data/config.example.json data/keywords.txt data/extensions.txt /app/defaults/
 ENV ASPNETCORE_URLS=http://+:12882 \
     OPENLIST_DATA=/data \
     OPENLIST_CONFIG=/data/config.json \
     TZ=Asia/Shanghai
-RUN mkdir -p /data && chown -R app:app /app /data
+RUN chmod +x /app/entrypoint.sh && mkdir -p /data && chown -R app:app /app /data
 USER app
 VOLUME ["/data"]
 EXPOSE 12882
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/12882' || exit 1
-ENTRYPOINT ["dotnet", "OpenList.Web.dll"]
+ENTRYPOINT ["/app/entrypoint.sh"]
 ```
+
+`entrypoint.sh` 在首次启动时把 `/app/defaults/config.example.json` 复制为
+`/data/config.json`，并补齐 `keywords.txt`、`extensions.txt`，让空数据卷也能直接启动。
 
 ### 13.2 `.dockerignore`
 
@@ -778,20 +783,22 @@ ENTRYPOINT ["dotnet", "OpenList.Web.dll"]
 **/bin/
 **/obj/
 dist/
-data/
+data/*
+!data/config.example.json
+!data/keywords.txt
+!data/extensions.txt
 tests/
 .git/
 ```
 
 ### 13.3 compose
 
+默认 `docker-compose.yml` 直接拉取 GHCR 镜像：
+
 ```yaml
 services:
   openlist-cleaner:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-    image: openlist-adult-cleaner:latest
+    image: ghcr.io/<owner>/<repo>:latest
     container_name: openlist-cleaner
     restart: unless-stopped
     environment:
@@ -799,17 +806,22 @@ services:
       - OPENLIST_DATA=/data
       - OPENLIST_CONFIG=/data/config.json
       - OPENLIST_AUTH_ENABLED=true
-      # - OPENLIST_ADMIN_PASSWORD=your-password
     volumes:
       - ./data:/data
     ports:
-      - "${OPENLIST_BIND:-127.0.0.1}:12882:12882"
-    user: "${OPENLIST_UID:-1654}:${OPENLIST_GID:-1654}"
+      - "${OPENLIST_BIND:-0.0.0.0}:12882:12882"
+    user: "${OPENLIST_UID:-0}:${OPENLIST_GID:-0}"
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+```
+
+本地构建用 `docker-compose.build.yml`：
+
+```bash
+docker compose -f docker-compose.build.yml up -d --build
 ```
 
 ### 13.4 构建（Windows + WSL 示例）
@@ -837,11 +849,12 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 - 推送到 `ghcr.io/<owner>/<repo>:latest`、标签和短 SHA
 - 使用 GitHub Actions 缓存加速
 
-GHCR 拉取版 compose：`docker-compose.ghcr.yml`
+GHCR 拉取版就是默认的 `docker-compose.yml`，本地构建用 `docker-compose.build.yml`：
 
 ```bash
-docker compose -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.ghcr.yml up -d
+docker compose up -d
+# 或
+docker compose -f docker-compose.build.yml up -d --build
 ```
 
 首次推送后，如果包不是公开的，需要在 GitHub Packages 设置里改成 public，或先 `docker login ghcr.io`。
@@ -970,7 +983,7 @@ docker compose -f docker-compose.ghcr.yml up -d
 
 Nginx / Caddy 示例见 README，要点：
 
-- 容器默认只绑 `127.0.0.1:12882`
+- 容器默认监听 `0.0.0.0:12882`；只想给反代访问时设 `OPENLIST_BIND=127.0.0.1`
 - 反代传递 `Host`、`X-Forwarded-For`、`X-Forwarded-Proto`
 - HTTPS 在反代层终止
 

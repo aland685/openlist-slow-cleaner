@@ -1,7 +1,10 @@
 **/bin/
 **/obj/
 dist/
-data/
+data/*
+!data/config.example.json
+!data/keywords.txt
+!data/extensions.txt
 tests/
 *.user
 .git/

@@ -8,9 +8,9 @@
 - 运行平台：Docker / NAS，支持 `linux/amd64` 与 `linux/arm64`
 - 预构建镜像：`ghcr.io/aland685/openlist-slow-cleaner:latest`
 - 常驻方式：`restart: unless-stopped`
-- 状态面板：默认只监听 `127.0.0.1:12882`，建议用反向代理对外提供
+- 状态面板：`http://<主机IP>:12882`，默认监听 `0.0.0.0`，已启用登录鉴权
 - 登录鉴权：默认开启，默认账号 `admin / admin`
-- 持久化目录：`./data`（配置、索引、队列、状态、日志、审计、账号）
+- 持久化目录：`./data`（首次启动自动生成配置模板、关键词、扩展名）
 
 ---
 
@@ -34,35 +34,36 @@ sudo usermod -aG docker "$USER"
 ```bash
 git clone https://github.com/aland685/openlist-slow-cleaner.git
 cd openlist-slow-cleaner
-mkdir -p data
-cp data/config.example.json data/config.json
 ```
+
+`data` 目录可以留空。首次启动会自动把镜像里的配置范本复制成 `data/config.json`，并生成默认的 `keywords.txt`、`extensions.txt`。
 
 ### 0.3 启动
 
-方式 A：使用 GitHub Actions 构建好的镜像（推荐）
-
 ```bash
-docker compose -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.ghcr.yml up -d
+docker compose up -d
 ```
 
-如果 GHCR 包还不是公开的，先登录：
+`docker compose up -d` 会自动拉取 GitHub Actions 构建好的多架构镜像，不需要手动构建、也不需要提前准备配置文件。
+
+如果你更想先编辑配置再启动，也可以手动复制范本：
 
 ```bash
-echo "<你的 GitHub Token>" | docker login ghcr.io -u aland685 --password-stdin
+cp data/config.example.json data/config.json
+# 编辑 data/config.json 后
+docker compose up -d
 ```
 
-方式 B：本地构建
+想从源码本地构建：
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.build.yml up -d --build
 ```
 
 ### 0.4 首次访问
 
 ```text
-http://127.0.0.1:12882
+http://<主机IP>:12882
 默认账号：admin / admin
 ```
 
@@ -70,43 +71,41 @@ http://127.0.0.1:12882
 
 ### 0.5 数据目录权限
 
-容器以 UID `1654` 运行。Linux/NAS 上如果 `data` 目录不可写：
+默认以 root 运行，兼容 NAS 常见的挂载目录。想改成非 root：
 
 ```bash
 sudo chown -R 1654:1654 data
-# 或在 .env 里设置
-# OPENLIST_UID=1000
-# OPENLIST_GID=1000
+OPENLIST_UID=1654 OPENLIST_GID=1654 docker compose up -d
 ```
 
 ### 0.6 更新
 
 ```bash
-# GHCR 镜像
-docker compose -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.ghcr.yml up -d
+# 使用 GHCR 镜像
+docker compose pull
+docker compose up -d
 
-# 本地构建
+# 从源码本地构建
 git pull
-docker compose up -d --build
+docker compose -f docker-compose.build.yml up -d --build
 ```
 
 > GitHub Actions 会在 push 到 `main`、推送 `v*` 标签或手动触发时，自动构建并推送
-> `linux/amd64` 与 `linux/arm64` 镜像到 GHCR。
+> `linux/amd64` 与 `linux/arm64` 镜像到 GHCR。主 `docker-compose.yml` 使用的就是该镜像。
 
 ---
 
 ## 1. 快速开始
 
 ```bash
-# 1. 启动（本仓库已构建过镜像时可直接启动）
+# 1. 启动（自动拉取 GHCR 镜像，首次启动自动生成配置模板）
 docker compose up -d
 
-# 首次构建镜像：
-# docker compose up -d --build
+# 本地构建版本：
+# docker compose -f docker-compose.build.yml up -d --build
 
 # 2. 打开面板
-# http://127.0.0.1:12882    （默认只绑本机，需要局域网直连见下面的 OPENLIST_BIND）
+# http://<主机IP>:12882
 
 # 首次登录：
 #   - 默认账号 admin，密码 admin
@@ -211,11 +210,11 @@ cleaner.example.com {
 
 说明：
 
-- 容器默认只绑 `127.0.0.1`，反代和容器在同一台机器时直接 `proxy_pass http://127.0.0.1:12882`。
-- 需要局域网直接访问面板时，设 `OPENLIST_BIND=0.0.0.0`，并自行加防火墙。
+- 默认监听 `0.0.0.0:12882`，方便局域网直接访问；已启用登录鉴权，仍建议配合防火墙。
+- 如果只通过反向代理访问，可设 `OPENLIST_BIND=127.0.0.1`，然后 `proxy_pass http://127.0.0.1:12882`。
 - 反代终止 HTTPS 后，`X-Forwarded-Proto` 会让登录 Cookie 自动带 `Secure`。
 - 可选在反代层再叠加 Basic Auth，形成双层保护。
-- 容器以 UID `1654` 运行；NAS 上如果 `data` 目录属主不同，用 `OPENLIST_UID/OPENLIST_GID` 覆盖，或先 `chown -R 1654:1654 data`。
+- 默认以 root 运行；想用非 root，先 `chown -R 1654:1654 data`，再设置 `OPENLIST_UID=1654 OPENLIST_GID=1654`。
 
 ### 1.2 扩展名规则与重启
 
@@ -257,8 +256,9 @@ OpenList-Docker/
 ├── docker/
 │   ├── Dockerfile
 │   ├── Dockerfile.prebuilt    # 可选：使用本地 publish 产物构建
-│   └── docker-compose.yml      # 在 docker/ 目录下执行的副本
-├── docker-compose.yml          # 推荐：在项目根目录执行
+│   └── entrypoint.sh           # 首次启动复制配置模板到 /data
+├── docker-compose.yml          # 默认：直接拉取 GHCR 镜像
+├── docker-compose.build.yml    # 可选：本地源码构建
 ├── data/
 │   ├── config.json             # 运行配置（密码明文，注意权限）
 │   ├── config.example.json
