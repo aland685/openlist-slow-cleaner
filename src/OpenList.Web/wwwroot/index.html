@@ -90,9 +90,11 @@ main{flex:1;width:100%;max-width:1440px;margin:0 auto;padding:26px 28px 44px;dis
 .phase-name{font:600 34px/1.1 var(--display);letter-spacing:.01em;margin:0}
 .phase-path{margin:0;color:var(--muted);font:12px/1.6 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:20px}
 .phase-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding-top:14px;border-top:1px solid var(--line)}
-.phase-progress{display:flex;flex-direction:column;gap:8px;padding:13px 15px;border:1px solid var(--line);border-radius:12px;background:rgba(7,12,18,.55);margin-top:auto}
+.phase-progress{display:flex;flex-direction:column;gap:7px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:rgba(7,12,18,.55)}
+.progress-dual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:auto}
 .phase-progress-head{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px}
 .phase-progress-head span:last-child{font-family:var(--mono);color:#c9d7e6;font-variant-numeric:tabular-nums}
+.phase-prog-sub{margin:0;color:var(--dim);font:11.5px/1.5 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .phase-last{margin:0;color:var(--dim);font:11px/1.6 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .phase-meta span{display:block;color:var(--dim);font-size:11.5px;margin-bottom:4px}
 .phase-meta strong{font:500 13px var(--mono);color:#c9d7e6;word-break:break-all;font-variant-numeric:tabular-nums}
@@ -106,6 +108,7 @@ main{flex:1;width:100%;max-width:1440px;margin:0 auto;padding:26px 28px 44px;dis
 .meter{height:6px;border-radius:999px;background:#0a1018;overflow:hidden}
 .meter i{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#c99643,var(--amber-2));transition:width .4s ease}
 .meter.teal i{background:linear-gradient(90deg,#2f9d83,var(--teal))}
+.meter.blue i{background:linear-gradient(90deg,#3d7de0,var(--blue))}
 
 /* ---------- view tabs ---------- */
 .view-tabs{display:flex;gap:6px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;align-self:flex-start;max-width:100%;overflow-x:auto}
@@ -222,7 +225,9 @@ tbody tr:hover{background:rgba(22,33,47,.55)}
 .preview-meta{font:12px/1.6 var(--mono);color:var(--muted);word-break:break-all}
 .preview-video{width:100%;max-height:64vh;background:#000;border-radius:10px;border:1px solid var(--line)}
 .rename-summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 18px 14px;color:var(--muted);font-size:12.5px}
-.rename-config{margin:0 18px 16px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#0a1018;display:flex;flex-direction:column;gap:12px}
+details.rename-box{margin:0 18px 16px;border:1px solid var(--line);border-radius:12px;background:#0a1018}
+details.rename-box > summary{padding:11px 16px;cursor:pointer;font:500 13px var(--sans);color:var(--text);user-select:none}
+.rename-config{padding:0 16px 14px;display:flex;flex-direction:column;gap:12px}
 .rename-test-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .rename-test-row input{flex:1;min-width:220px;background:var(--surface);border:1px solid var(--line-2);border-radius:8px;padding:8px 11px;font-size:12.5px;outline:none}
 .rename-test-row input:focus{border-color:var(--amber)}
@@ -271,6 +276,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
   .topbar{padding:12px 16px}
   main{padding:18px 16px 32px;gap:16px}
   .command{position:static}
+  .progress-dual{grid-template-columns:1fr}
   .settings-body{grid-template-columns:1fr;min-height:0}
   .dialog.settings{height:calc(100vh - 40px);max-height:calc(100vh - 40px)}
   .settings-nav{flex-direction:row;overflow:auto;border-right:none;border-bottom:1px solid var(--line);padding:10px}
@@ -299,7 +305,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
       <button class="rail-btn" data-view="queue" title="队列" onclick="switchView('queue')">
         <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
       </button>
-      <button class="rail-btn" data-view="rename" title="文件名净化" onclick="switchView('rename')">
+      <button class="rail-btn" data-view="rename" title="待改名队列" onclick="switchView('rename')">
         <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
       </button>
       <button class="rail-btn" data-view="logs" title="日志" onclick="switchView('logs')">
@@ -325,7 +331,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
         </div>
       </div>
       <div class="topbar-right">
-        <span id="versionBadge" class="chip">v3.1.2</span>
+        <span id="versionBadge" class="chip">v3.1.3</span>
         <span id="userBadge" class="chip">未登录</span>
         <span id="targetBadge" class="chip">未配置地址</span>
         <span id="phaseBadge" class="chip">启动中</span>
@@ -344,7 +350,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
       <nav class="view-tabs">
         <button class="view-tab active" data-view="overview" onclick="switchView('overview')">概览</button>
         <button class="view-tab" data-view="queue" onclick="switchView('queue')">删除队列 <span id="tabQueueCount" class="tab-count">0</span></button>
-        <button class="view-tab" data-view="rename" onclick="switchView('rename')">文件名净化</button>
+        <button class="view-tab" data-view="rename" onclick="switchView('rename')">待改名队列 <span id="tabRenameCount" class="tab-count">0</span></button>
         <button class="view-tab" data-view="logs" onclick="switchView('logs')">运行日志</button>
       </nav>
 
@@ -357,11 +363,19 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
           </div>
           <h2 class="phase-name" id="phase">-</h2>
           <p class="phase-path" id="phaseSub">等待初始化</p>
-          <div class="phase-progress">
-            <div class="phase-progress-head"><span>队列处理进度</span><span id="progressText">-</span></div>
-            <div class="meter teal"><i id="progressBar"></i></div>
-            <p class="phase-last" id="lastLog">-</p>
+          <div class="progress-dual">
+            <div class="phase-progress">
+              <div class="phase-progress-head"><span>慢速删除进度</span><span id="progressText">-</span></div>
+              <div class="meter teal"><i id="progressBar"></i></div>
+              <p class="phase-prog-sub" id="deleteProgSub">-</p>
+            </div>
+            <div class="phase-progress">
+              <div class="phase-progress-head"><span>文件名净化进度</span><span id="renameProgText">-</span></div>
+              <div class="meter blue"><i id="renameProgBar"></i></div>
+              <p class="phase-prog-sub" id="renameProgSub">-</p>
+            </div>
           </div>
+          <p class="phase-last" id="lastLog">-</p>
           <div class="phase-meta">
             <div><span>冷却剩余</span><strong id="cooldown">-</strong></div>
             <div><span>下次唤醒</span><strong id="wakeSub">-</strong></div>
@@ -422,6 +436,16 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
             <p id="queueCount">-</p>
           </div>
           <div class="panel-tools">
+            <select id="queueType" onchange="onQueueFilterChange()">
+              <option value="">全部类型</option>
+              <option value="video">视频类（可预览）</option>
+            </select>
+            <select id="queueSort" onchange="onQueueFilterChange()">
+              <option value="video_first">视频优先</option>
+              <option value="type">按类型排列</option>
+              <option value="size_desc">按体积从大到小</option>
+              <option value="time_desc">按加入时间</option>
+            </select>
             <select id="queueStatus" onchange="onQueueFilterChange()">
               <option value="">全部状态</option>
               <option value="pending">待删</option>
@@ -466,12 +490,12 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
       <section class="panel">
         <div class="panel-head">
           <div class="panel-title">
-            <h2>文件名净化</h2>
+            <h2>待改名队列（文件名净化）</h2>
             <p>移除大于阈值文件名的广告词、域名、@ 与前缀符号，支持自定义规则，只重命名不删除文件</p>
           </div>
           <div class="panel-tools">
             <button class="btn" onclick="saveRenameRules()">保存规则</button>
-            <button class="btn ghost" onclick="loadRenameView()">刷新预览</button>
+            <button class="btn ghost" onclick="loadRenameView()">刷新队列</button>
             <button class="btn primary" onclick="runRenameFromView()">立即净化</button>
           </div>
         </div>
@@ -482,31 +506,53 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
           <span id="renameBracketChip" class="chip">移除推广码：-</span>
           <span id="renameViewStatus" class="meta"></span>
         </div>
-        <div class="rename-config">
-          <div class="grid-2">
-            <label class="switch"><input type="checkbox" id="renAuto"><span>自动净化大文件名（清理间隙分批执行，无需等队列清空）<small>每 10 分钟最多分批净化 20 项，只改名不删除，待删父目录内的文件会自动跳过</small></span></label>
-            <label class="switch"><input type="checkbox" id="renBuiltin"><span>启用内置规则<small>自动移除常见广告域名、@ 与前导符号</small></span></label>
+        <details class="rename-box">
+          <summary>净化规则配置与单条测试（点击展开/收起）</summary>
+          <div class="rename-config">
+            <div class="grid-2">
+              <label class="switch"><input type="checkbox" id="renAuto"><span>自动净化大文件名（清理间隙分批执行，无需等队列清空）<small>每 10 分钟最多分批净化 20 项，只改名不删除，待删父目录内的文件会自动跳过</small></span></label>
+              <label class="switch"><input type="checkbox" id="renBuiltin"><span>启用内置规则<small>自动移除常见广告域名、@ 与前导符号</small></span></label>
+            </div>
+            <div class="grid-2">
+              <label class="switch"><input type="checkbox" id="renBrackets"><span>同时移除【ev168888】这类纯英文推广码</span></label>
+              <div class="field"><label>只处理大于等于（MB，0 表示全部文件）</label><input id="renMinMb" type="number" min="0"></div>
+            </div>
+            <div class="field">
+              <label>自定义净化规则（一行一条，保存后立即生效）</label>
+              <textarea id="renCustomRules" rows="5" placeholder="示例（一行一条，# 开头为注释）：&#10;草榴社区&#10;【最新地址】&#10;_=> &#10;regex:^\[[^\]]+\]\s*"></textarea>
+              <span class="hint">直接写词 = 删除该词（忽略大小写）；<code>旧词=&gt;新词</code> = 替换文本；<code>regex:正则</code> 或 <code>regex:正则=&gt;替换</code> = 正则匹配。</span>
+            </div>
+            <div class="rename-test-row">
+              <input id="renTestInput" placeholder="输入文件名实时测试当前规则效果，例如：【最新地址】demo@98t.la.mp4" onkeydown="if(event.key==='Enter') testRenameRule()">
+              <button class="btn" onclick="testRenameRule()">测试效果</button>
+              <span id="renTestResult" class="result"></span>
+            </div>
           </div>
-          <div class="grid-2">
-            <label class="switch"><input type="checkbox" id="renBrackets"><span>同时移除【ev168888】这类纯英文推广码</span></label>
-            <div class="field"><label>只处理大于等于（MB，0 表示全部文件）</label><input id="renMinMb" type="number" min="0"></div>
-          </div>
-          <div class="field">
-            <label>自定义净化规则（一行一条，保存后立即生效）</label>
-            <textarea id="renCustomRules" rows="5" placeholder="示例（一行一条，# 开头为注释）：&#10;草榴社区&#10;【最新地址】&#10;_=> &#10;regex:^\[[^\]]+\]\s*"></textarea>
-            <span class="hint">直接写词 = 删除该词（忽略大小写）；<code>旧词=&gt;新词</code> = 替换文本；<code>regex:正则</code> 或 <code>regex:正则=&gt;替换</code> = 正则匹配。</span>
-          </div>
-          <div class="rename-test-row">
-            <input id="renTestInput" placeholder="输入文件名实时测试当前规则效果，例如：【最新地址】demo@98t.la.mp4" onkeydown="if(event.key==='Enter') testRenameRule()">
-            <button class="btn" onclick="testRenameRule()">测试效果</button>
-            <span id="renTestResult" class="result"></span>
-          </div>
-        </div>
+        </details>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>原文件名</th><th>净化后</th><th class="cell-hide-sm">所在目录</th><th>体积</th></tr></thead>
-            <tbody id="renameViewBody"><tr><td colspan="4" class="empty">点击「刷新预览」加载待净化文件</td></tr></tbody>
+            <thead><tr><th>原文件名</th><th>净化后</th><th class="cell-hide-sm">所在目录</th><th>体积</th><th>操作</th></tr></thead>
+            <tbody id="renameViewBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
           </table>
+        </div>
+        <div class="pager">
+          <div class="pager-info" id="renamePageInfo">-</div>
+          <div class="pager-controls">
+            <button class="btn ghost" id="renPageFirst" onclick="goRenamePage(1)">首页</button>
+            <button class="btn ghost" id="renPagePrev" onclick="renamePrev()">上一页</button>
+            <label class="pager-jump">第
+              <input id="renamePageInput" type="number" min="1" onkeydown="if(event.key==='Enter') jumpRenamePage()">
+              页
+            </label>
+            <button class="btn ghost" onclick="jumpRenamePage()">跳转</button>
+            <button class="btn ghost" id="renPageNext" onclick="renameNext()">下一页</button>
+            <button class="btn ghost" id="renPageLast" onclick="renameLast()">末页</button>
+            <select id="renameLimit" onchange="onRenameLimitChange()">
+              <option value="20">20 条/页</option>
+              <option value="50">50 条/页</option>
+              <option value="100">100 条/页</option>
+            </select>
+          </div>
         </div>
       </section>
       </div>
@@ -527,7 +573,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
       </section>
       </div>
 
-      <footer>OpenList 慢速清理 <span id="footerVersion">v3.1.2</span> · 低频 · 慢速 · 可恢复 · 默认只读。删除前请确认队列与快照。</footer>
+      <footer>OpenList 慢速清理 <span id="footerVersion">v3.1.3</span> · 低频 · 慢速 · 可恢复 · 默认只读。删除前请确认队列与快照。</footer>
     </main>
   </div>
 </div>
@@ -1028,12 +1074,38 @@ async function refresh(){
       const doneInRound = Math.max(0, roundTotal - pending);
       $('progressText').textContent = fmtNum(doneInRound) + ' / ' + fmtNum(roundTotal);
       $('progressBar').style.width = pct(doneInRound, roundTotal) + '%';
+      $('deleteProgSub').textContent = s.currentBatch || ('剩余待删 ' + fmtNum(pending) + ' 项 · 视频优先');
     } else {
       if(roundTotal > 0){ completedRound = roundTotal; roundTotal = 0; }
       $('progressBar').style.width = '0%';
       $('progressText').textContent = completedRound > 0
-        ? '本轮完成 · 共 ' + fmtNum(completedRound) + ' 项' + (s.queue.pendingReview > 0 ? ' · 待复核 ' + fmtNum(s.queue.pendingReview) : '')
+        ? '本轮完成 · ' + fmtNum(completedRound) + ' 项'
         : '暂无待删任务';
+      $('deleteProgSub').textContent = s.queue.pendingReview > 0
+        ? ('待复核 ' + fmtNum(s.queue.pendingReview) + ' 项')
+        : (s.deleteEnabled ? '队列已清空' : '只读模式未开启删除');
+    }
+
+    const ren = s.rename || {};
+    const renPending = ren.pending || 0;
+    const renDone = ren.renamedThisRun || 0;
+    const renTotal = renPending + renDone;
+    $('tabRenameCount').textContent = fmtNum(renPending);
+    if(renPending > 0 || renDone > 0){
+      $('renameProgText').textContent = fmtNum(renDone) + ' / ' + fmtNum(renTotal);
+      $('renameProgBar').style.width = pct(renDone, renTotal) + '%';
+    } else {
+      $('renameProgText').textContent = '暂无待改名';
+      $('renameProgBar').style.width = '0%';
+    }
+    if(ren.running){
+      $('renameProgSub').textContent = '正在净化 · ' + (ren.currentItem || '...');
+    } else if(!ren.enabled){
+      $('renameProgSub').textContent = '自动关闭 · 待改名 ' + fmtNum(renPending) + ' 项';
+    } else if(renPending > 0){
+      $('renameProgSub').textContent = '清理间隙自动执行 · 待改名 ' + fmtNum(renPending) + ' 项';
+    } else {
+      $('renameProgSub').textContent = renDone > 0 ? ('本次已改名 ' + fmtNum(renDone) + ' 项') : '已全部净化';
     }
 
     if(s.cooldownSeconds > 0){
@@ -1090,10 +1162,17 @@ function renderLogs(lines){
 
 let queueLimit = 20;
 let queueStatus = '';
+let queueType = '';
+let queueSort = 'video_first';
 let queueRequestId = 0;
 let queuePage = 1;
 let queueTotal = 0;
 let queueTotalPages = 1;
+let renameLimit = 20;
+let renamePage = 1;
+let renameTotal = 0;
+let renameTotalPages = 1;
+let renameRequestId = 0;
 let extensionRules = [];
 
 const videoExts = new Set(['.mp4', '.mkv', '.avi', '.ts', '.flv', '.rmvb', '.wmv', '.mov', '.m2ts', '.iso', '.m4v', '.mpg', '.mpeg']);
@@ -1133,8 +1212,29 @@ function onQueueLimitChange(){
 }
 function onQueueFilterChange(){
   queueStatus = $('queueStatus').value;
+  queueType = $('queueType').value;
+  queueSort = $('queueSort').value;
   queuePage = 1;
   refreshQueue();
+}
+
+function syncQueueTypeOptions(tc){
+  if(!tc) return;
+  const sel = $('queueType');
+  const cur = queueType;
+  const opts = [
+    `<option value="">全部类型</option>`,
+    `<option value="video">视频类（可预览） (${fmtNum(tc.video || 0)})</option>`
+  ];
+  Object.keys(tc)
+    .filter(k => k !== 'video')
+    .sort((a, b) => (tc[b] || 0) - (tc[a] || 0))
+    .forEach(k => {
+      opts.push(`<option value="${esc(k)}">${esc(k)} (${fmtNum(tc[k])})</option>`);
+    });
+  sel.innerHTML = opts.join('');
+  if([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  else { sel.value = ''; queueType = ''; }
 }
 
 function updatePager(){
@@ -1171,6 +1271,8 @@ async function refreshQueue(){
   const requestId = ++queueRequestId;
   try{
     const qs = '/api/queue?page=' + queuePage + '&pageSize=' + queueLimit +
+               '&sort=' + encodeURIComponent(queueSort || 'video_first') +
+               (queueType ? '&fileType=' + encodeURIComponent(queueType) : '') +
                (queueStatus ? '&status=' + encodeURIComponent(queueStatus) : '');
     const data = await api(qs);
     if(requestId !== queueRequestId) return 0;
@@ -1179,6 +1281,7 @@ async function refreshQueue(){
       queueTotal = data.total || 0;
       queueTotalPages = data.totalPages || 1;
       queuePage = data.page || 1;
+      syncQueueTypeOptions(data.typeCounts);
     }
 
     const body = $('queueBody');
@@ -1192,10 +1295,11 @@ async function refreshQueue(){
             actions.push(`<button class="link-btn" data-preview="${esc(i.path)}" data-name="${esc(i.name)}" data-reason="${esc(i.reason || '')}">预览</button>`);
           actions.push(`<button class="link-btn" data-skip="${esc(i.path)}">忽略</button>`);
         }
+        const sizeBadge = (!i.isDir && i.size > 0) ? ` · ${fmtSize(i.size)}` : '';
         return `
         <tr>
           <td><span class="status ${esc(i.status)}"><i></i>${statusNames[i.status] || esc(i.status)}</span></td>
-          <td class="cell-type">${esc(i.fileType)}${i.isDir ? ' / 目录' : ''}</td>
+          <td class="cell-type">${esc(i.fileType)}${i.isDir ? ' / 目录' : ''}${sizeBadge}</td>
           <td class="cell-path" title="${esc(i.path)}">${esc(i.path)}</td>
           <td class="cell-reason cell-hide-sm">${esc(i.reason)}${i.lastError ? '<br><span style="color:var(--dim)">'+esc(i.lastError)+'</span>' : ''}</td>
           <td class="cell-hide-sm">${i.attempts}</td>
@@ -1655,17 +1759,109 @@ function parseRenameLines(text){
   return String(text || '').split('\n').map(s => s.trim()).filter(s => s.length > 0 && !s.startsWith('#'));
 }
 
-async function loadRenameView(){
+function updateRenamePager(){
+  $('renamePageInfo').textContent = `第 ${renamePage} / ${renameTotalPages} 页 · 共 ${fmtNum(renameTotal)} 项`;
+  const input = $('renamePageInput');
+  input.max = String(renameTotalPages);
+  input.value = String(renamePage);
+  $('renPageFirst').disabled = renamePage <= 1;
+  $('renPagePrev').disabled = renamePage <= 1;
+  $('renPageNext').disabled = renamePage >= renameTotalPages;
+  $('renPageLast').disabled = renamePage >= renameTotalPages;
+}
+function goRenamePage(p){
+  const target = Math.min(Math.max(1, Number(p) || 1), renameTotalPages);
+  if(target === renamePage){ updateRenamePager(); return; }
+  renamePage = target;
+  refreshRenameQueue();
+}
+function renamePrev(){ goRenamePage(renamePage - 1); }
+function renameNext(){ goRenamePage(renamePage + 1); }
+function renameLast(){ goRenamePage(renameTotalPages); }
+function jumpRenamePage(){
+  const raw = $('renamePageInput').value.trim();
+  const p = Number(raw);
+  if(!raw || !Number.isFinite(p) || p < 1){
+    toast('请输入有效的页码', 'bad');
+    return;
+  }
+  goRenamePage(Math.floor(p));
+}
+function onRenameLimitChange(){
+  renameLimit = +$('renameLimit').value;
+  renamePage = 1;
+  refreshRenameQueue();
+}
+
+async function refreshRenameQueue(){
+  const reqId = ++renameRequestId;
   const statusEl = $('renameViewStatus');
   const body = $('renameViewBody');
-  statusEl.textContent = '正在加载预览…';
   try{
-    const [cfg, prev] = await Promise.all([api('/api/config'), api('/api/rename/preview?limit=100')]);
+    const data = await api('/api/rename/queue?page=' + renamePage + '&pageSize=' + renameLimit);
+    if(reqId !== renameRequestId) return 0;
+    renameTotal = data.total || 0;
+    renameTotalPages = data.totalPages || 1;
+    renamePage = data.page || 1;
+    $('tabRenameCount').textContent = fmtNum(renameTotal);
+
+    const items = data.items || [];
+    if(!items.length){
+      body.innerHTML = `<tr><td colspan="5" class="empty">当前没有待改名文件（体积 ≥ ${data.minSizeMb} MB）</td></tr>`;
+      statusEl.textContent = '共 0 项';
+    } else {
+      statusEl.textContent = `待改名 ${fmtNum(renameTotal)} 项`;
+      body.innerHTML = items.map(i => {
+        const idx = String(i.path || '').lastIndexOf('/');
+        const dir = idx > 0 ? i.path.slice(0, idx) : '/';
+        return `
+        <tr>
+          <td class="cell-path" title="${esc(i.oldName)}"><span style="color:var(--dim);text-decoration:line-through">${esc(i.oldName)}</span></td>
+          <td class="cell-path" title="${esc(i.newName)}"><span style="color:var(--teal)">${esc(i.newName)}</span></td>
+          <td class="cell-path cell-hide-sm" title="${esc(dir)}">${esc(dir)}</td>
+          <td>${fmtSize(i.size)}</td>
+          <td><button class="link-btn" data-ren-ignore="${esc(i.path)}">忽略</button></td>
+        </tr>`;
+      }).join('');
+      body.querySelectorAll('[data-ren-ignore]').forEach(btn => {
+        btn.addEventListener('click', () => ignoreRenameItem(btn.dataset.renIgnore));
+      });
+    }
+    updateRenamePager();
+    return items.length;
+  }catch(e){
+    statusEl.textContent = '加载失败：' + e.message;
+    return 0;
+  }
+}
+
+async function ignoreRenameItem(path){
+  const ok = await confirmDialog('将该文件从待改名队列中永久忽略？\n' + path, {title:'忽略改名项', okText:'忽略'});
+  if(!ok) return;
+  try{
+    const r = await api('/api/rename/ignore', {method:'POST', body: JSON.stringify({path})});
+    toast(r.message || (r.ok ? '已忽略' : '失败'), r.ok ? 'ok' : 'bad');
+    const left = await refreshRenameQueue();
+    if(left === 0 && renamePage > 1){
+      renamePage--;
+      await refreshRenameQueue();
+    }
+    await refresh();
+  }catch(e){
+    toast('操作失败：' + e.message, 'bad');
+  }
+}
+
+async function loadRenameView(){
+  const statusEl = $('renameViewStatus');
+  statusEl.textContent = '正在加载…';
+  try{
+    const cfg = await api('/api/config');
     const sf = cfg.safety || {};
     const autoOn = !!sf.renameLargeFiles;
     const builtinOn = sf.renameUseBuiltinRules !== false;
     const bracketsOn = !!sf.renameRemoveBracketCodes;
-    const minMb = sf.renameMinSizeMb ?? prev.minSizeMb;
+    const minMb = sf.renameMinSizeMb ?? 100;
     const customRules = sf.renameCustomRules || [];
 
     $('renAuto').checked = autoOn;
@@ -1680,28 +1876,10 @@ async function loadRenameView(){
     $('renameMinChip').textContent = '最小体积：' + minMb + ' MB';
     $('renameBuiltinChip').textContent = '内置规则：' + (builtinOn ? '启用' : '关闭') + ` · 自定义 ${customRules.length} 条`;
     $('renameBracketChip').textContent = '移除推广码：' + (bracketsOn ? '是' : '否');
-
-    const items = prev.items || [];
-    if(!items.length){
-      body.innerHTML = `<tr><td colspan="4" class="empty">当前没有需要净化的文件名（体积 ≥ ${prev.minSizeMb} MB）</td></tr>`;
-      statusEl.textContent = '共 0 项';
-      return;
-    }
-    statusEl.textContent = `预览 ${items.length} 项（最多显示 100 条）`;
-    body.innerHTML = items.map(i => {
-      const idx = String(i.path || '').lastIndexOf('/');
-      const dir = idx > 0 ? i.path.slice(0, idx) : '/';
-      return `
-      <tr>
-        <td class="cell-path" title="${esc(i.oldName)}"><span style="color:var(--dim);text-decoration:line-through">${esc(i.oldName)}</span></td>
-        <td class="cell-path" title="${esc(i.newName)}"><span style="color:var(--teal)">${esc(i.newName)}</span></td>
-        <td class="cell-path cell-hide-sm" title="${esc(dir)}">${esc(dir)}</td>
-        <td>${fmtSize(i.size)}</td>
-      </tr>`;
-    }).join('');
   }catch(e){
-    statusEl.textContent = '加载失败：' + e.message;
+    statusEl.textContent = '加载配置失败：' + e.message;
   }
+  await refreshRenameQueue();
 }
 
 async function saveRenameRules(){
@@ -1922,7 +2100,10 @@ switchView(initialView);
 refresh();
 refreshQueue();
 setInterval(refresh, 3000);
-setInterval(refreshQueue, 8000);
+setInterval(() => {
+  refreshQueue();
+  if($('view-rename').classList.contains('active')) refreshRenameQueue();
+}, 8000);
 </script>
 </body>
 </html>

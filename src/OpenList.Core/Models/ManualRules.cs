@@ -8,11 +8,13 @@ public sealed class ManualRules
 {
     public List<string> AdFolders { get; set; } = new();
     public List<string> ProtectedFolders { get; set; } = new();
+    public List<string> RenameIgnoredPaths { get; set; } = new();
 
     public void Normalize()
     {
         AdFolders = Clean(AdFolders);
         ProtectedFolders = Clean(ProtectedFolders);
+        RenameIgnoredPaths = Clean(RenameIgnoredPaths);
         AdFolders = AdFolders
             .Where(p => !ProtectedFolders.Contains(p, StringComparer.Ordinal))
             .ToList();
@@ -35,6 +37,12 @@ public sealed class ManualRules
 
     public bool IsManualAd(string path) =>
         AdFolders.Any(p => string.Equals(p, path, StringComparison.Ordinal));
+
+    public bool IsRenameIgnored(string path)
+    {
+        var list = RenameIgnoredPaths;
+        return list.Any(p => string.Equals(p, path, StringComparison.Ordinal));
+    }
 
     public bool IsUnderAnyRoot(string path, IEnumerable<string> roots) =>
         roots.Any(r => IsSameOrUnder(path, r));

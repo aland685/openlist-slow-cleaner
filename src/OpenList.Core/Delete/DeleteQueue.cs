@@ -1,4 +1,5 @@
 using OpenList.Core.Models;
+using OpenList.Core.Rules;
 
 namespace OpenList.Core.Delete;
 
@@ -65,16 +66,53 @@ public sealed class DeleteQueue
         }
     }
 
-    public List<QueueItem> Query(string? status = null, int limit = 200, int offset = 0)
+    private static bool IsVideoItem(QueueItem i) =>
+        !i.IsDir && (string.Equals(i.FileType, "宣传视频", StringComparison.Ordinal) || RuleEngine.IsVideo(i.Name));
+
+    private static int TypePriority(QueueItem i) =>
+        IsVideoItem(i) ? 0 : (i.IsDir ? 1 : 2);
+
+    private static IEnumerable<QueueItem> ApplyFilters(IEnumerable<QueueItem> source, string? status, string? fileType)
+    {
+        if (!string.IsNullOrWhiteSpace(status))
+            source = source.Where(i => string.Equals(i.Status, status, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(fileType))
+        {
+            if (string.Equals(fileType, "video", StringComparison.OrdinalIgnoreCase))
+                source = source.Where(IsVideoItem);
+            else
+                source = source.Where(i => string.Equals(i.FileType, fileType, StringComparison.OrdinalIgnoreCase));
+        }
+        return source;
+    }
+
+    public List<QueueItem> Query(string? status = null, int limit = 200, int offset = 0,
+        string? fileType = null, string? sort = null)
     {
         lock (_sync)
         {
-            IEnumerable<QueueItem> query = _file.Items;
-            if (!string.IsNullOrWhiteSpace(status))
-                query = query.Where(i => string.Equals(i.Status, status, StringComparison.OrdinalIgnoreCase));
-            return query
-                .OrderByDescending(i => i.CreatedAt)
-                .ThenBy(i => i.Path, StringComparer.Ordinal)
+            var filtered = ApplyFilters(_file.Items, status, fileType);
+            IOrderedEnumerable<QueueItem> ordered = (sort ?? "video_first").ToLowerInvariant() switch
+            {
+                "time_desc" => filtered
+                    .OrderByDescending(i => i.CreatedAt)
+                    .ThenBy(i => i.Path, StringComparer.Ordinal),
+                "size_desc" => filtered
+                    .OrderByDescending(i => i.Size)
+                    .ThenBy(i => i.Path, StringComparer.Ordinal),
+                "type" => filtered
+                    .OrderBy(TypePriority)
+                    .ThenBy(i => i.FileType, StringComparer.Ordinal)
+                    .ThenByDescending(i => i.Size)
+                    .ThenBy(i => i.Path, StringComparer.Ordinal),
+                _ => filtered
+                    .OrderBy(TypePriority)
+                    .ThenByDescending(i => i.Size)
+                    .ThenByDescending(i => i.CreatedAt)
+                    .ThenBy(i => i.Path, StringComparer.Ordinal)
+            };
+
+            return ordered
                 .Skip(Math.Max(0, offset))
                 .Take(Math.Clamp(limit, 1, 5000))
                 .Select(i => i.Clone())
@@ -82,13 +120,26 @@ public sealed class DeleteQueue
         }
     }
 
-    public int Count(string? status = null)
+    public int Count(string? status = null, string? fileType = null)
     {
         lock (_sync)
         {
-            if (string.IsNullOrWhiteSpace(status)) return _file.Items.Count;
-            return _file.Items.Count(i =>
-                string.Equals(i.Status, status, StringComparison.OrdinalIgnoreCase));
+            return ApplyFilters(_file.Items, status, fileType).Count();
+        }
+    }
+
+    public Dictionary<string, int> TypeBreakdown(string? status = null)
+    {
+        lock (_sync)
+        {
+            var filtered = ApplyFilters(_file.Items, status, null).ToList();
+            var dict = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["video"] = filtered.Count(IsVideoItem)
+            };
+            foreach (var g in filtered.GroupBy(i => string.IsNullOrWhiteSpace(i.FileType) ? "其他" : i.FileType))
+                dict[g.Key] = g.Count();
+            return dict;
         }
     }
 

@@ -52,7 +52,7 @@ public sealed class AppRuntime : IDisposable
         Scanner = new Scanner(config, Client, Rules, Index, logger, Status);
         Reviewer = new Reviewer(config, Rules, Index, Queue, Manual, Client, logger, Status);
         Deleter = new BatchDeleter(config, Client, Queue, Index, Governor, Journal, logger, Status);
-        Renamer = new Renamer(config, Client, Index, Queue, Journal, logger);
+        Renamer = new Renamer(config, Client, Index, Queue, Manual, Journal, logger);
         Engine = new CleanerEngine(config, Scanner, Reviewer, Deleter, Renamer, Queue, Governor, Index, Status, logger);
     }
 
@@ -97,6 +97,7 @@ public sealed class AppRuntime : IDisposable
             ConfigStore.Save(Paths, Config);
             if (relogin) Client.ResetAuth();
             Rules.Reload();
+            Renamer.InvalidateCache();
 
             Logger.Info($"配置已更新 | OpenList={Config.OpenList.Url} | 根路径={string.Join(", ", Config.OpenList.RootPaths)} | " +
                         $"深度={Config.Scan.Depth} | 延迟={Config.Scan.DelayMs}ms | 间隔={Config.Scan.ScanIntervalHours}h");
@@ -145,9 +146,29 @@ public sealed class AppRuntime : IDisposable
             rules.Normalize();
             Manual.AdFolders = rules.AdFolders.ToList();
             Manual.ProtectedFolders = rules.ProtectedFolders.ToList();
+            Manual.Normalize();
             JsonFile.Save(Paths.ManualFile, Manual);
+            Renamer.InvalidateCache();
             Logger.Info($"手动名单已保存: 广告 {Manual.AdFolders.Count} 个, 保护 {Manual.ProtectedFolders.Count} 个");
             Status.RequestReview();
+        }
+    }
+
+    public bool IgnoreRenamePath(string path)
+    {
+        lock (_configSync)
+        {
+            var normalized = AppConfig.NormalizePath(path);
+            if (string.IsNullOrWhiteSpace(normalized) || normalized == "/") return false;
+            var next = Manual.RenameIgnoredPaths.ToList();
+            if (next.Contains(normalized, StringComparer.Ordinal)) return false;
+            next.Add(normalized);
+            Manual.RenameIgnoredPaths = next;
+            Manual.Normalize();
+            JsonFile.Save(Paths.ManualFile, Manual);
+            Renamer.InvalidateCache();
+            Logger.Info($"已忽略改名项: {normalized}");
+            return true;
         }
     }
 

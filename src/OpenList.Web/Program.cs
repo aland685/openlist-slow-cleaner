@@ -180,6 +180,16 @@ app.MapGet("/api/status", () =>
             skipped = counts.Skipped,
             total = counts.Total
         },
+        rename = new
+        {
+            enabled = runtime.Config.Safety.RenameLargeFiles,
+            running = runtime.Renamer.IsRunning,
+            pending = runtime.Renamer.PendingCount(),
+            renamedThisRun = runtime.Renamer.RenamedThisRun,
+            failedThisRun = runtime.Renamer.FailedThisRun,
+            currentItem = runtime.Renamer.CurrentItem,
+            lastRunAt = runtime.Renamer.LastRunAt
+        },
         deletedToday = runtime.Governor.DeletedToday,
         dailyLimit = runtime.Config.Delete.MaxItemsPerDay,
         deletedThisHour = runtime.Governor.DeletedThisHour,
@@ -201,20 +211,21 @@ app.MapGet("/api/status", () =>
     }, JsonFile.Options);
 });
 
-app.MapGet("/api/queue", (string? status, int? limit, int? page, int? pageSize) =>
+app.MapGet("/api/queue", (string? status, string? fileType, string? sort, int? limit, int? page, int? pageSize) =>
 {
     // 不带 page/pageSize 时保持旧的数组返回，兼容已有调用。
     if (page == null && pageSize == null)
     {
-        var legacy = runtime.Queue.Query(status, limit ?? 200);
+        var legacy = runtime.Queue.Query(status, limit ?? 200, 0, fileType, sort);
         return Results.Json(legacy, JsonFile.Options);
     }
 
     var size = Math.Clamp(pageSize ?? limit ?? 20, 1, 200);
-    var total = runtime.Queue.Count(status);
+    var total = runtime.Queue.Count(status, fileType);
     var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)size));
     var current = Math.Clamp(page ?? 1, 1, totalPages);
-    var items = runtime.Queue.Query(status, size, (current - 1) * size);
+    var items = runtime.Queue.Query(status, size, (current - 1) * size, fileType, sort);
+    var typeCounts = runtime.Queue.TypeBreakdown(status);
 
     return Results.Json(new
     {
@@ -222,7 +233,8 @@ app.MapGet("/api/queue", (string? status, int? limit, int? page, int? pageSize) 
         total,
         page = current,
         pageSize = size,
-        totalPages
+        totalPages,
+        typeCounts
     }, JsonFile.Options);
 });
 
@@ -473,6 +485,37 @@ app.MapGet("/api/rename/preview", (int? limit) =>
         minSizeMb = runtime.Config.Safety.RenameMinSizeMb,
         count = items.Count,
         items
+    }, JsonFile.Options);
+});
+
+app.MapGet("/api/rename/queue", (int? page, int? pageSize) =>
+{
+    var size = Math.Clamp(pageSize ?? 20, 1, 200);
+    var (slice, total) = runtime.Renamer.QueryQueue(page ?? 1, size);
+    var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)size));
+    var current = Math.Clamp(page ?? 1, 1, totalPages);
+    var items = slice.Select(c => new { path = c.Path, oldName = c.OldName, newName = c.NewName, size = c.Size }).ToList();
+    return Results.Json(new
+    {
+        items,
+        total,
+        page = current,
+        pageSize = size,
+        totalPages,
+        minSizeMb = runtime.Config.Safety.RenameMinSizeMb
+    }, JsonFile.Options);
+});
+
+app.MapPost("/api/rename/ignore", (QueueSkipRequest req) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Path))
+        return Results.Json(new { ok = false, message = "缺少 path" }, JsonFile.Options);
+
+    var ok = runtime.IgnoreRenamePath(req.Path.Trim());
+    return Results.Json(new
+    {
+        ok,
+        message = ok ? "已从待改名队列忽略该文件" : "该文件已在忽略列表或路径无效"
     }, JsonFile.Options);
 });
 
