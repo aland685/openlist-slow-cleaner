@@ -263,11 +263,13 @@ public sealed class CleanerEngine
     private async Task MaybeRenameAsync(CancellationToken ct)
     {
         if (!_config.Safety.RenameLargeFiles) return;
-        if (_queue.PendingCount > 0) return;
-        if (DateTimeOffset.Now - _lastRenameAt < TimeSpan.FromMinutes(10)) return;
+        var now = DateTimeOffset.Now;
+        if (_governor.IsPaused || _governor.CooldownRemaining(now) != null || !_governor.IsWithinActiveHours(now))
+            return;
+        if (now - _lastRenameAt < TimeSpan.FromMinutes(10)) return;
 
-        _lastRenameAt = DateTimeOffset.Now;
-        var result = await _renamer.RunAsync(ct).ConfigureAwait(false);
+        _lastRenameAt = now;
+        var result = await _renamer.RunAsync(ct, maxItems: 20).ConfigureAwait(false);
         if (result.Renamed > 0)
             _log.Info($"自动净化文件名: {result.Renamed} 项");
     }

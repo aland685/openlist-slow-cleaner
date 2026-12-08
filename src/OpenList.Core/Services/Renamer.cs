@@ -40,7 +40,7 @@ public sealed class Renamer
         return BuildCandidates().Take(Math.Clamp(limit, 1, 500)).ToList();
     }
 
-    public async Task<RenameResult> RunAsync(CancellationToken ct)
+    public async Task<RenameResult> RunAsync(CancellationToken ct, int maxItems = 0)
     {
         if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false))
             return new RenameResult(0, 0, 0, new[] { "已有净化任务在运行" });
@@ -48,6 +48,8 @@ public sealed class Renamer
         try
         {
             var candidates = BuildCandidates();
+            if (maxItems > 0 && candidates.Count > maxItems)
+                candidates = candidates.Take(maxItems).ToList();
             if (candidates.Count == 0)
                 return new RenameResult(0, 0, 0, Array.Empty<string>());
 
@@ -64,6 +66,11 @@ public sealed class Renamer
                     _journal.Write("RENAME", candidate.Path, "ok", candidates.Count,
                         $"-> {candidate.NewName}");
                     _log.Info($"改名成功: {candidate.OldName} -> {candidate.NewName}");
+                }
+                catch (RiskControlException)
+                {
+                    if (renamed.Count > 0) _index.ApplyRenames(renamed);
+                    throw;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -112,12 +119,25 @@ public sealed class Renamer
 
             var newName = NameCleaner.Clean(item.Name, removeBrackets, customRules, useBuiltin);
             if (string.Equals(newName, item.Name, StringComparison.Ordinal)) continue;
-            if (_queue.IsPending(item.Path)) continue;
+            if (_queue.IsPending(item.Path) || HasPendingAncestor(item.Path)) continue;
             if (siblings.TryGetValue(item.Parent, out var names) && names.Contains(newName)) continue;
 
             result.Add(new RenameCandidate(item.Path, item.Name, newName, item.Size));
         }
 
         return result;
+    }
+
+    private bool HasPendingAncestor(string path)
+    {
+        var cur = Scanner.ParentOf(path);
+        while (!string.IsNullOrEmpty(cur) && cur != "/")
+        {
+            if (_queue.IsPending(cur)) return true;
+            var parent = Scanner.ParentOf(cur);
+            if (parent == cur) break;
+            cur = parent;
+        }
+        return false;
     }
 }

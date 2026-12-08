@@ -325,7 +325,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
         </div>
       </div>
       <div class="topbar-right">
-        <span id="versionBadge" class="chip">v3.1.1</span>
+        <span id="versionBadge" class="chip">v3.1.2</span>
         <span id="userBadge" class="chip">未登录</span>
         <span id="targetBadge" class="chip">未配置地址</span>
         <span id="phaseBadge" class="chip">启动中</span>
@@ -484,7 +484,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
         </div>
         <div class="rename-config">
           <div class="grid-2">
-            <label class="switch"><input type="checkbox" id="renAuto"><span>删除队列清空后自动净化大文件名<small>每次清理完成后自动执行一次文件名净化</small></span></label>
+            <label class="switch"><input type="checkbox" id="renAuto"><span>自动净化大文件名（清理间隙分批执行，无需等队列清空）<small>每 10 分钟最多分批净化 20 项，只改名不删除，待删父目录内的文件会自动跳过</small></span></label>
             <label class="switch"><input type="checkbox" id="renBuiltin"><span>启用内置规则<small>自动移除常见广告域名、@ 与前导符号</small></span></label>
           </div>
           <div class="grid-2">
@@ -527,7 +527,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
       </section>
       </div>
 
-      <footer>OpenList 慢速清理 <span id="footerVersion">v3.1.1</span> · 低频 · 慢速 · 可恢复 · 默认只读。删除前请确认队列与快照。</footer>
+      <footer>OpenList 慢速清理 <span id="footerVersion">v3.1.2</span> · 低频 · 慢速 · 可恢复 · 默认只读。删除前请确认队列与快照。</footer>
     </main>
   </div>
 </div>
@@ -623,7 +623,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
             <div class="grid-3">
               <div class="field"><label>只处理大于（MB）</label><input id="cfgRenameMinMb" type="number" min="0"></div>
             </div>
-            <label class="switch"><input type="checkbox" id="cfgRenameEnabled"><span>删除队列清空后自动净化大文件名<small>移除广告域名、@ 和前缀符号，只改名不删除文件</small></span></label>
+            <label class="switch"><input type="checkbox" id="cfgRenameEnabled"><span>自动净化大文件名（清理间隙分批执行，无需等队列清空）<small>移除广告域名、@ 和前缀符号，只改名不删除文件</small></span></label>
             <label class="switch"><input type="checkbox" id="cfgRenameUseBuiltin"><span>启用内置净化规则（广告域名、@、前导符号）</span></label>
             <label class="switch"><input type="checkbox" id="cfgRenameBrackets"><span>同时移除【ev168888】这类纯英文推广码</span></label>
             <div class="field">

@@ -588,13 +588,18 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
     if (!runtime.Manual.IsUnderAnyRoot(normalized, runtime.Config.OpenList.RootPaths))
         return Results.Json(new { ok = false, message = "路径不在配置的根路径内" }, JsonFile.Options, statusCode: StatusCodes.Status403Forbidden);
 
+    var clientUa = ctx.Request.Headers.TryGetValue("User-Agent", out var reqUa) && !string.IsNullOrWhiteSpace(reqUa)
+        ? reqUa.ToString()
+        : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+    var cacheKey = $"{normalized}|{clientUa}";
+
     async Task<(OpenListFileMeta Meta, bool FromCache)> ResolveMetaAsync(bool forceRefresh)
     {
         var now = DateTimeOffset.UtcNow;
-        if (!forceRefresh && fileMetaCache.TryGetValue(normalized, out var cached) && cached.ExpiresAt > now)
+        if (!forceRefresh && fileMetaCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > now)
             return (cached.Meta, true);
 
-        var fresh = await runtime.Client.GetFileMetaAsync(normalized, ct).ConfigureAwait(false);
+        var fresh = await runtime.Client.GetFileMetaAsync(normalized, ct, clientUa).ConfigureAwait(false);
         if (fileMetaCache.Count > 200)
         {
             foreach (var kv in fileMetaCache)
@@ -603,7 +608,7 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
                     fileMetaCache.TryRemove(kv.Key, out _);
             }
         }
-        fileMetaCache[normalized] = (fresh, now.AddMinutes(3));
+        fileMetaCache[cacheKey] = (fresh, now.AddMinutes(3));
         return (fresh, false);
     }
 
@@ -627,6 +632,16 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
     {
         var list = new List<(string Url, bool IsProxy)>();
         var baseUrl = runtime.Client.BaseUrl;
+
+        if (!string.IsNullOrWhiteSpace(m.RawUrl))
+        {
+            var rawUrl = m.RawUrl.StartsWith('/') && !string.IsNullOrWhiteSpace(baseUrl)
+                ? baseUrl + m.RawUrl
+                : m.RawUrl;
+            if (Uri.TryCreate(rawUrl, UriKind.Absolute, out _))
+                list.Add((rawUrl, false));
+        }
+
         if (!string.IsNullOrWhiteSpace(baseUrl))
         {
             var encoded = string.Join('/', normalized.TrimStart('/')
@@ -635,19 +650,8 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
             var proxyUrl = $"{baseUrl}/p/{encoded}";
             if (!string.IsNullOrWhiteSpace(m.Sign))
                 proxyUrl += $"?sign={Uri.EscapeDataString(m.Sign)}";
-            list.Add((proxyUrl, true));
-        }
-
-        if (!string.IsNullOrWhiteSpace(m.RawUrl))
-        {
-            var rawUrl = m.RawUrl.StartsWith('/') && !string.IsNullOrWhiteSpace(baseUrl)
-                ? baseUrl + m.RawUrl
-                : m.RawUrl;
-            if (Uri.TryCreate(rawUrl, UriKind.Absolute, out _) &&
-                !list.Any(x => string.Equals(x.Url, rawUrl, StringComparison.Ordinal)))
-            {
-                list.Add((rawUrl, false));
-            }
+            if (!list.Any(x => string.Equals(x.Url, proxyUrl, StringComparison.Ordinal)))
+                list.Add((proxyUrl, true));
         }
 
         if (list.Count == 0)
@@ -664,7 +668,13 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
             req.Headers.TryAddWithoutValidation("If-Range", ifRangeVal.ToArray());
 
         var hasUa = false;
-        if (!isProxy)
+        if (isProxy)
+        {
+            var token = runtime.Client.CurrentToken;
+            if (!string.IsNullOrWhiteSpace(token))
+                req.Headers.TryAddWithoutValidation("Authorization", token);
+        }
+        else
         {
             foreach (var kv in m.Headers)
             {
@@ -679,19 +689,14 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
         }
 
         if (!hasUa)
-        {
-            var ua = ctx.Request.Headers.TryGetValue("User-Agent", out var reqUa) && !string.IsNullOrWhiteSpace(reqUa)
-                ? reqUa.ToString()
-                : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-            req.Headers.TryAddWithoutValidation("User-Agent", ua);
-        }
+            req.Headers.TryAddWithoutValidation("User-Agent", clientUa);
 
         return req;
     }
 
     async Task<(HttpResponseMessage? Resp, string? LastError)> TryOpenUpstreamAsync(OpenListFileMeta m)
     {
-        string? lastErr = null;
+        var errors = new List<string>();
         foreach (var (url, isProxy) in BuildCandidateUrls(m))
         {
             try
@@ -700,7 +705,7 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
                 var resp = await streamHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode)
                     return (resp, null);
-                lastErr = $"HTTP {(int)resp.StatusCode} ({(isProxy ? "openlist-proxy" : "raw-url")})";
+                errors.Add($"{(isProxy ? "openlist-proxy" : "raw-url")}: HTTP {(int)resp.StatusCode}");
                 resp.Dispose();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -709,10 +714,10 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
             }
             catch (Exception ex)
             {
-                lastErr = $"{(isProxy ? "openlist-proxy" : "raw-url")}: {ex.Message}";
+                errors.Add($"{(isProxy ? "openlist-proxy" : "raw-url")}: {ex.Message}");
             }
         }
-        return (null, lastErr);
+        return (null, errors.Count > 0 ? string.Join("; ", errors) : null);
     }
 
     HttpResponseMessage? upstream = null;
@@ -723,7 +728,7 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
 
         if (upstream == null && fromCache)
         {
-            fileMetaCache.TryRemove(normalized, out _);
+            fileMetaCache.TryRemove(cacheKey, out _);
             (meta, _) = await ResolveMetaAsync(forceRefresh: true).ConfigureAwait(false);
             (upstream, lastErr) = await TryOpenUpstreamAsync(meta).ConfigureAwait(false);
         }

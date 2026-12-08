@@ -84,6 +84,8 @@ public sealed class OpenListClient : IDisposable
 
     public string BaseUrl => (_config.OpenList.Url ?? "").TrimEnd('/');
 
+    public string? CurrentToken => _token;
+
     /// <summary>丢弃当前 token，下一次请求会重新登录。地址/账号/密码变更后调用。</summary>
     public void ResetAuth()
     {
@@ -215,15 +217,15 @@ public sealed class OpenListClient : IDisposable
         await PostAsync("/api/fs/remove", body, auth: true, write: true, ct).ConfigureAwait(false);
     }
 
-    public async Task<JsonElement> GetAsync(string path, CancellationToken ct)
+    public async Task<JsonElement> GetAsync(string path, CancellationToken ct, string? userAgent = null)
     {
         var body = new { path, password = "" };
-        return await PostAsync("/api/fs/get", body, auth: true, write: false, ct).ConfigureAwait(false);
+        return await PostAsync("/api/fs/get", body, auth: true, write: false, ct, userAgent).ConfigureAwait(false);
     }
 
-    public async Task<OpenListFileMeta> GetFileMetaAsync(string path, CancellationToken ct)
+    public async Task<OpenListFileMeta> GetFileMetaAsync(string path, CancellationToken ct, string? userAgent = null)
     {
-        var root = await GetAsync(path, ct).ConfigureAwait(false);
+        var root = await GetAsync(path, ct, userAgent).ConfigureAwait(false);
         if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
             throw new OpenListApiException("/api/fs/get", 404, "未找到文件信息");
 
@@ -287,7 +289,7 @@ public sealed class OpenListClient : IDisposable
         return dir.TrimEnd('/') + "/" + name;
     }
 
-    private async Task<JsonElement> PostAsync(string apiPath, object body, bool auth, bool write, CancellationToken ct)
+    private async Task<JsonElement> PostAsync(string apiPath, object body, bool auth, bool write, CancellationToken ct, string? userAgent = null)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
@@ -296,7 +298,7 @@ public sealed class OpenListClient : IDisposable
 
             try
             {
-                var root = await SendOnceAsync(apiPath, body, auth, write, ct).ConfigureAwait(false);
+                var root = await SendOnceAsync(apiPath, body, auth, write, ct, userAgent).ConfigureAwait(false);
                 return root;
             }
             catch (AuthExpiredException)
@@ -311,7 +313,7 @@ public sealed class OpenListClient : IDisposable
     }
 
     private async Task<JsonElement> SendOnceAsync(
-        string apiPath, object body, bool auth, bool write, CancellationToken ct)
+        string apiPath, object body, bool auth, bool write, CancellationToken ct, string? userAgent = null)
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {
@@ -320,6 +322,8 @@ public sealed class OpenListClient : IDisposable
             using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + apiPath);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             req.Headers.ConnectionClose = false;
+            if (!string.IsNullOrWhiteSpace(userAgent))
+                req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
             if (auth)
             {
                 if (string.IsNullOrEmpty(_token)) throw new AuthExpiredException();
