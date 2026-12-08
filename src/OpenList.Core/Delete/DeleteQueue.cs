@@ -291,6 +291,23 @@ public sealed class DeleteQueue
         }
     }
 
+    public List<string> ClearDone()
+    {
+        List<string> removedPaths;
+        lock (_sync)
+        {
+            removedPaths = _file.Items
+                .Where(i => i.Status == QueueStatus.Done)
+                .Select(i => i.Path)
+                .ToList();
+            if (removedPaths.Count == 0) return removedPaths;
+            _file.Items.RemoveAll(i => i.Status == QueueStatus.Done);
+            SaveUnlocked();
+        }
+        _log.Info($"已清空队列中 {removedPaths.Count} 条已删除记录");
+        return removedPaths;
+    }
+
     public void Save()
     {
         lock (_sync) SaveUnlocked();

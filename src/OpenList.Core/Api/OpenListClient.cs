@@ -49,6 +49,14 @@ internal sealed class AuthExpiredException : Exception
 {
 }
 
+public sealed record OpenListFileMeta(
+    string Name,
+    long Size,
+    string RawUrl,
+    string Sign,
+    string Provider,
+    IReadOnlyDictionary<string, string> Headers);
+
 public sealed class OpenListClient : IDisposable
 {
     private readonly HttpClient _http;
@@ -211,6 +219,53 @@ public sealed class OpenListClient : IDisposable
     {
         var body = new { path, password = "" };
         return await PostAsync("/api/fs/get", body, auth: true, write: false, ct).ConfigureAwait(false);
+    }
+
+    public async Task<OpenListFileMeta> GetFileMetaAsync(string path, CancellationToken ct)
+    {
+        var root = await GetAsync(path, ct).ConfigureAwait(false);
+        if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            throw new OpenListApiException("/api/fs/get", 404, "未找到文件信息");
+
+        var name = data.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+            ? n.GetString() ?? ""
+            : "";
+        long size = 0;
+        if (data.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number)
+            size = s.GetInt64();
+        var rawUrl = data.TryGetProperty("raw_url", out var r) && r.ValueKind == JsonValueKind.String
+            ? r.GetString() ?? ""
+            : "";
+        var sign = data.TryGetProperty("sign", out var sg) && sg.ValueKind == JsonValueKind.String
+            ? sg.GetString() ?? ""
+            : "";
+        var provider = data.TryGetProperty("provider", out var pv) && pv.ValueKind == JsonValueKind.String
+            ? pv.GetString() ?? ""
+            : "";
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (data.TryGetProperty("header", out var headerEl) && headerEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in headerEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    var val = prop.Value.GetString();
+                    if (!string.IsNullOrEmpty(val)) headers[prop.Name] = val;
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    var values = prop.Value.EnumerateArray()
+                        .Where(x => x.ValueKind == JsonValueKind.String)
+                        .Select(x => x.GetString())
+                        .Where(x => !string.IsNullOrEmpty(x))
+                        .ToList();
+                    if (values.Count > 0) headers[prop.Name] = string.Join(", ", values);
+                }
+            }
+        }
+
+        return new OpenListFileMeta(name, size, rawUrl, sign, provider, headers);
     }
 
     /// <summary>重命名文件或目录。path 是完整旧路径，newName 是新名字（不含父目录）。</summary>

@@ -16,6 +16,16 @@ var builder = WebApplication.CreateBuilder(args);
 
 var runtime = AppRuntime.Create();
 var loginFailures = new ConcurrentDictionary<string, LoginThrottle>();
+var fileMetaCache = new ConcurrentDictionary<string, (OpenListFileMeta Meta, DateTimeOffset ExpiresAt)>(StringComparer.Ordinal);
+using var streamHttp = new HttpClient(new HttpClientHandler
+{
+    UseProxy = false,
+    AllowAutoRedirect = true,
+    AutomaticDecompression = System.Net.DecompressionMethods.None
+})
+{
+    Timeout = Timeout.InfiniteTimeSpan
+};
 builder.Services.AddSingleton(runtime);
 builder.Services.AddHostedService<OpenList.Web.CleanerHostedService>();
 
@@ -510,6 +520,163 @@ app.MapPost("/api/queue/skip", (QueueSkipRequest req) =>
     }, JsonFile.Options);
 });
 
+app.MapPost("/api/queue/clear-done", () =>
+{
+    var removed = runtime.Queue.ClearDone();
+    if (removed.Count > 0)
+        runtime.Index.EvictMany(removed);
+    return Results.Json(new
+    {
+        ok = true,
+        cleared = removed.Count,
+        message = removed.Count > 0 ? $"已清空 {removed.Count} 条已删除记录" : "没有可清空的已删除记录"
+    }, JsonFile.Options);
+});
+
+app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? download, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(path))
+        return Results.Json(new { ok = false, message = "缺少 path" }, JsonFile.Options, statusCode: StatusCodes.Status400BadRequest);
+
+    var normalized = AppConfig.NormalizePath(path);
+    if (!runtime.Manual.IsUnderAnyRoot(normalized, runtime.Config.OpenList.RootPaths))
+        return Results.Json(new { ok = false, message = "路径不在配置的根路径内" }, JsonFile.Options, statusCode: StatusCodes.Status403Forbidden);
+
+    async Task<(OpenListFileMeta Meta, bool FromCache)> ResolveMetaAsync(bool forceRefresh)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!forceRefresh && fileMetaCache.TryGetValue(normalized, out var cached) && cached.ExpiresAt > now)
+            return (cached.Meta, true);
+
+        var fresh = await runtime.Client.GetFileMetaAsync(normalized, ct).ConfigureAwait(false);
+        if (fileMetaCache.Count > 200)
+        {
+            foreach (var kv in fileMetaCache)
+            {
+                if (kv.Value.ExpiresAt <= now)
+                    fileMetaCache.TryRemove(kv.Key, out _);
+            }
+        }
+        fileMetaCache[normalized] = (fresh, now.AddMinutes(3));
+        return (fresh, false);
+    }
+
+    OpenListFileMeta meta;
+    bool fromCache;
+    try
+    {
+        (meta, fromCache) = await ResolveMetaAsync(forceRefresh: false).ConfigureAwait(false);
+    }
+    catch (OpenListApiException ex)
+    {
+        return Results.Json(new { ok = false, message = ex.Message }, JsonFile.Options,
+            statusCode: ex.Code is >= 400 and < 600 ? ex.Code : StatusCodes.Status502BadGateway);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        return Results.Json(new { ok = false, message = ex.Message }, JsonFile.Options, statusCode: StatusCodes.Status502BadGateway);
+    }
+
+    string BuildTargetUrl(OpenListFileMeta m)
+    {
+        if (!string.IsNullOrWhiteSpace(m.RawUrl))
+            return m.RawUrl;
+        var baseUrl = runtime.Client.BaseUrl;
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            throw new InvalidOperationException("openlist.url 未配置");
+        var encoded = string.Join('/', normalized.TrimStart('/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.EscapeDataString));
+        var url = $"{baseUrl}/p/{encoded}";
+        if (!string.IsNullOrWhiteSpace(m.Sign))
+            url += $"?sign={Uri.EscapeDataString(m.Sign)}";
+        return url;
+    }
+
+    HttpRequestMessage BuildUpstreamRequest(OpenListFileMeta m)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, BuildTargetUrl(m));
+        if (ctx.Request.Headers.TryGetValue("Range", out var rangeVal) && !string.IsNullOrWhiteSpace(rangeVal))
+            req.Headers.TryAddWithoutValidation("Range", rangeVal.ToArray());
+        if (ctx.Request.Headers.TryGetValue("If-Range", out var ifRangeVal) && !string.IsNullOrWhiteSpace(ifRangeVal))
+            req.Headers.TryAddWithoutValidation("If-Range", ifRangeVal.ToArray());
+        foreach (var kv in m.Headers)
+        {
+            if (string.Equals(kv.Key, "Host", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(kv.Key, "Content-Length", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(kv.Key, "Range", StringComparison.OrdinalIgnoreCase))
+                continue;
+            req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+        }
+        return req;
+    }
+
+    HttpResponseMessage? upstream = null;
+    try
+    {
+        using (var req1 = BuildUpstreamRequest(meta))
+        {
+            upstream = await streamHttp.SendAsync(req1, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        }
+
+        if ((upstream.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
+             upstream.StatusCode == System.Net.HttpStatusCode.Forbidden) && fromCache)
+        {
+            upstream.Dispose();
+            upstream = null;
+            fileMetaCache.TryRemove(normalized, out _);
+            (meta, _) = await ResolveMetaAsync(forceRefresh: true).ConfigureAwait(false);
+            using var req2 = BuildUpstreamRequest(meta);
+            upstream = await streamHttp.SendAsync(req2, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        }
+
+        ctx.Response.StatusCode = (int)upstream.StatusCode;
+
+        var fileName = !string.IsNullOrWhiteSpace(meta.Name) ? meta.Name : Scanner.NameOf(normalized);
+        var upstreamType = upstream.Content.Headers.ContentType?.ToString();
+        ctx.Response.ContentType = !string.IsNullOrWhiteSpace(upstreamType) &&
+            !upstreamType.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase)
+            ? upstreamType
+            : GuessMediaContentType(fileName);
+
+        if (upstream.Content.Headers.ContentLength is long contentLength)
+            ctx.Response.ContentLength = contentLength;
+
+        if (upstream.Content.Headers.TryGetValues("Content-Range", out var contentRange))
+            ctx.Response.Headers["Content-Range"] = contentRange.ToArray();
+
+        ctx.Response.Headers["Accept-Ranges"] = upstream.Headers.TryGetValues("Accept-Ranges", out var acceptRanges)
+            ? acceptRanges.ToArray()
+            : new[] { "bytes" };
+
+        if (upstream.Headers.ETag != null)
+            ctx.Response.Headers["ETag"] = upstream.Headers.ETag.ToString();
+
+        if (upstream.Content.Headers.LastModified is DateTimeOffset lastMod)
+            ctx.Response.Headers["Last-Modified"] = lastMod.ToString("R");
+
+        if (download == true)
+            ctx.Response.Headers["Content-Disposition"] = $"attachment; filename*=UTF-8''{Uri.EscapeDataString(fileName)}";
+
+        await upstream.Content.CopyToAsync(ctx.Response.Body, ct).ConfigureAwait(false);
+    }
+    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+    {
+        // 客户端关闭或拖动进度条
+    }
+    catch (Exception ex) when (!ctx.Response.HasStarted)
+    {
+        return Results.Json(new { ok = false, message = "读取视频流失败: " + ex.Message }, JsonFile.Options,
+            statusCode: StatusCodes.Status502BadGateway);
+    }
+    finally
+    {
+        upstream?.Dispose();
+    }
+
+    return Results.Empty;
+});
+
 app.MapPost("/api/auth/login", async (HttpContext ctx, LoginRequest req) =>
 {
     if (!runtime.Auth.Enabled)
@@ -845,6 +1012,20 @@ static string? ApplyRequest(AppConfig target, ConfigUpdateRequest req)
     target.Normalize();
     return null;
 }
+
+static string GuessMediaContentType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+{
+    ".mp4" or ".m4v" => "video/mp4",
+    ".mkv" => "video/x-matroska",
+    ".webm" => "video/webm",
+    ".mov" => "video/quicktime",
+    ".ts" or ".m2ts" => "video/mp2t",
+    ".avi" => "video/x-msvideo",
+    ".flv" => "video/x-flv",
+    ".wmv" => "video/x-ms-wmv",
+    ".mpg" or ".mpeg" => "video/mpeg",
+    _ => "application/octet-stream"
+};
 
 app.Run();
 
