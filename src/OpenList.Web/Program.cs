@@ -1,9 +1,11 @@
 using OpenList.Core;
 using OpenList.Core.Api;
 using OpenList.Core.Models;
+using OpenList.Core.Rules;
 using OpenList.Core.Services;
 using OpenList.Web;
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Security.Claims;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -13,6 +15,12 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var rawVersion = Assembly.GetEntryAssembly()?
+    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+    ?? Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3)
+    ?? "3.1.0";
+var appVersion = "v" + rawVersion.Split('+')[0].TrimStart('v', 'V');
 
 var runtime = AppRuntime.Create();
 var loginFailures = new ConcurrentDictionary<string, LoginThrottle>();
@@ -125,6 +133,7 @@ app.UseStaticFiles();
 app.MapGet("/api/health", () => Results.Json(new
 {
     status = "ok",
+    version = appVersion,
     phase = runtime.Status.Phase,
     time = DateTimeOffset.Now
 }, JsonFile.Options));
@@ -139,6 +148,7 @@ app.MapGet("/api/status", () =>
 
     return Results.Json(new
     {
+        version = appVersion,
         phase = runtime.Status.Phase,
         paused = runtime.Governor.IsPaused,
         pauseReason = runtime.Governor.PauseReason,
@@ -466,6 +476,28 @@ app.MapPost("/api/rename", async (CancellationToken ct) =>
     }, JsonFile.Options);
 });
 
+app.MapPost("/api/rename/test", (RenameTestRequest req) =>
+{
+    var sample = (req.SampleName ?? "").Trim();
+    if (string.IsNullOrEmpty(sample))
+        return Results.Json(new { ok = false, message = "请输入测试文件名" }, JsonFile.Options);
+
+    var rules = req.CustomRules ?? runtime.Config.Safety.RenameCustomRules;
+    if (!NameCleaner.ValidateCustomRules(rules, out var error))
+        return Results.Json(new { ok = false, message = error }, JsonFile.Options);
+
+    var useBuiltin = req.UseBuiltinRules ?? runtime.Config.Safety.RenameUseBuiltinRules;
+    var removeBrackets = req.RemoveBracketCodes ?? runtime.Config.Safety.RenameRemoveBracketCodes;
+    var cleaned = NameCleaner.Clean(sample, removeBrackets, rules, useBuiltin);
+    return Results.Json(new
+    {
+        ok = true,
+        oldName = sample,
+        newName = cleaned,
+        changed = !string.Equals(sample, cleaned, StringComparison.Ordinal)
+    }, JsonFile.Options);
+});
+
 app.MapGet("/api/fs/browse", (string? path) =>
 {
     if (runtime.Index.Current == null)
@@ -734,7 +766,7 @@ app.MapGet("/api/system/info", () => Results.Json(new
     authEnabled = runtime.Auth.Enabled,
     allowRestart = AllowRestart(),
     inContainer = File.Exists("/.dockerenv"),
-    version = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "dev"
+    version = appVersion
 }, JsonFile.Options));
 
 app.MapPost("/api/system/restart", (HttpContext ctx) =>
@@ -991,6 +1023,13 @@ static string? ApplyRequest(AppConfig target, ConfigUpdateRequest req)
     if (req.RenameLargeFiles is bool renameLarge) target.Safety.RenameLargeFiles = renameLarge;
     if (req.RenameMinSizeMb is long renameMb) target.Safety.RenameMinSizeMb = renameMb;
     if (req.RenameRemoveBracketCodes is bool renameBrackets) target.Safety.RenameRemoveBracketCodes = renameBrackets;
+    if (req.RenameUseBuiltinRules is bool renameBuiltin) target.Safety.RenameUseBuiltinRules = renameBuiltin;
+    if (req.RenameCustomRules != null)
+    {
+        if (!NameCleaner.ValidateCustomRules(req.RenameCustomRules, out var ruleErr))
+            return ruleErr;
+        target.Safety.RenameCustomRules = req.RenameCustomRules.ToList();
+    }
 
     if (req.ActiveHours != null)
     {

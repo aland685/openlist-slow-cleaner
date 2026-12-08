@@ -96,6 +96,8 @@ public sealed class AppConfig
             RenameLargeFiles = Safety.RenameLargeFiles,
             RenameMinSizeMb = Safety.RenameMinSizeMb,
             RenameRemoveBracketCodes = Safety.RenameRemoveBracketCodes,
+            RenameUseBuiltinRules = Safety.RenameUseBuiltinRules,
+            RenameCustomRules = Safety.RenameCustomRules?.ToList() ?? new List<string>(),
             KeywordsFile = Safety.KeywordsFile,
             ExtensionsFile = Safety.ExtensionsFile,
             SnapshotMinAgeMinutes = Safety.SnapshotMinAgeMinutes
@@ -152,6 +154,8 @@ public sealed class AppConfig
         Safety.RenameLargeFiles = other.Safety.RenameLargeFiles;
         Safety.RenameMinSizeMb = other.Safety.RenameMinSizeMb;
         Safety.RenameRemoveBracketCodes = other.Safety.RenameRemoveBracketCodes;
+        Safety.RenameUseBuiltinRules = other.Safety.RenameUseBuiltinRules;
+        Safety.RenameCustomRules = other.Safety.RenameCustomRules?.ToList() ?? new List<string>();
         Safety.KeywordsFile = other.Safety.KeywordsFile;
         Safety.ExtensionsFile = other.Safety.ExtensionsFile;
         Safety.SnapshotMinAgeMinutes = other.Safety.SnapshotMinAgeMinutes;
@@ -209,6 +213,13 @@ public sealed class AppConfig
         Safety.AllSmallFolderMinFiles = Math.Clamp(Safety.AllSmallFolderMinFiles, 1, 100_000);
         Safety.ArchiveMaxFileSizeMb = Math.Clamp(Safety.ArchiveMaxFileSizeMb, 0, 1_000_000);
         Safety.RenameMinSizeMb = Math.Clamp(Safety.RenameMinSizeMb, 0, 1_000_000);
+        Safety.RenameCustomRules ??= new List<string>();
+        Safety.RenameCustomRules = Safety.RenameCustomRules
+            .Select(r => (r ?? "").Trim())
+            .Where(r => r.Length > 0 && !r.StartsWith('#'))
+            .Distinct(StringComparer.Ordinal)
+            .Take(500)
+            .ToList();
     }
 
     public static string NormalizePath(string path)
@@ -292,6 +303,12 @@ public sealed class SafetyConfig
 
     /// <summary>同时移除【ev168888】这类纯英文推广码。</summary>
     public bool RenameRemoveBracketCodes { get; set; }
+
+    /// <summary>是否启用内置文件名净化规则（去广告域名、@、前导符号）。</summary>
+    public bool RenameUseBuiltinRules { get; set; } = true;
+
+    /// <summary>自定义文件名净化规则（一行一条：纯文本删除 / 旧=>新 替换 / regex:正则 或 regex:正则=>替换）。</summary>
+    public List<string> RenameCustomRules { get; set; } = new();
 
     /// <summary>关键词文件。相对路径以数据目录为基准。留空使用内置词库。</summary>
     public string? KeywordsFile { get; set; } = "keywords.txt";

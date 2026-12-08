@@ -47,4 +47,6 @@ public sealed class ConfigUpdateRequest
     public bool? RenameLargeFiles { get; set; }
     public long? RenameMinSizeMb { get; set; }
     public bool? RenameRemoveBracketCodes { get; set; }
+    public bool? RenameUseBuiltinRules { get; set; }
+    public List<string>? RenameCustomRules { get; set; }
 }

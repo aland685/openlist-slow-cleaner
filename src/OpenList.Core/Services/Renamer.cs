@@ -95,6 +95,8 @@ public sealed class Renamer
 
         var minBytes = _config.Safety.RenameMinSizeMb * 1024L * 1024L;
         var removeBrackets = _config.Safety.RenameRemoveBracketCodes;
+        var customRules = _config.Safety.RenameCustomRules;
+        var useBuiltin = _config.Safety.RenameUseBuiltinRules;
 
         var siblings = snapshot.Items
             .GroupBy(i => i.Parent, StringComparer.Ordinal)
@@ -108,7 +110,7 @@ public sealed class Renamer
         {
             if (item.IsDir || item.Size < minBytes) continue;
 
-            var newName = NameCleaner.Clean(item.Name, removeBrackets);
+            var newName = NameCleaner.Clean(item.Name, removeBrackets, customRules, useBuiltin);
             if (string.Equals(newName, item.Name, StringComparison.Ordinal)) continue;
             if (_queue.IsPending(item.Path)) continue;
             if (siblings.TryGetValue(item.Parent, out var names) && names.Contains(newName)) continue;

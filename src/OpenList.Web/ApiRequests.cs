@@ -42,3 +42,11 @@ public sealed class ExtensionsRequest
     public List<ExtensionRuleDto>? Rules { get; set; }
     public long? ArchiveMaxFileSizeMb { get; set; }
 }
+
+public sealed class RenameTestRequest
+{
+    public string? SampleName { get; set; }
+    public bool? UseBuiltinRules { get; set; }
+    public bool? RemoveBracketCodes { get; set; }
+    public List<string>? CustomRules { get; set; }
+}
