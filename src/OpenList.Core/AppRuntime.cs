@@ -121,6 +121,23 @@ public sealed class AppRuntime : IDisposable
         }
     }
 
+    /// <summary>
+    /// 恢复出厂默认设置（保留 OpenList 连接地址、账号、密码和根路径；删除开关重置为关闭）。
+    /// </summary>
+    public bool ResetToDefaults()
+    {
+        lock (_configSync)
+        {
+            var defaults = AppConfig.CreateDefault();
+            defaults.OpenList.Url = Config.OpenList.Url;
+            defaults.OpenList.Username = Config.OpenList.Username;
+            defaults.OpenList.Password = Config.OpenList.Password;
+            defaults.OpenList.RootPaths = Config.OpenList.RootPaths.ToList();
+            Logger.Warn("收到恢复默认设置请求，保留 OpenList 连接与根路径，其余参数恢复默认");
+            return ApplyConfig(defaults);
+        }
+    }
+
     public void SaveManual(ManualRules rules)
     {
         lock (_configSync)

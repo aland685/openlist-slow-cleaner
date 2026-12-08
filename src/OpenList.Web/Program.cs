@@ -322,6 +322,20 @@ app.MapPost("/api/config", (ConfigUpdateRequest req) =>
     }, JsonFile.Options);
 });
 
+app.MapPost("/api/config/reset", () =>
+{
+    var rescanned = runtime.ResetToDefaults();
+    return Results.Json(new
+    {
+        ok = true,
+        message = rescanned
+            ? "已恢复默认设置（保留 OpenList 连接与根路径，删除开关已关闭），已请求重新扫描"
+            : "已恢复默认设置（保留 OpenList 连接与根路径，删除开关已关闭），已请求重算队列",
+        rescan = rescanned,
+        config = BuildConfigView(runtime.Config)
+    }, JsonFile.Options);
+});
+
 app.MapGet("/api/keywords", () =>
 {
     var path = runtime.KeywordsPath;
@@ -609,57 +623,118 @@ app.MapGet("/api/fs/stream", async (HttpContext ctx, string? path, bool? downloa
         return Results.Json(new { ok = false, message = ex.Message }, JsonFile.Options, statusCode: StatusCodes.Status502BadGateway);
     }
 
-    string BuildTargetUrl(OpenListFileMeta m)
+    List<(string Url, bool IsProxy)> BuildCandidateUrls(OpenListFileMeta m)
     {
-        if (!string.IsNullOrWhiteSpace(m.RawUrl))
-            return m.RawUrl;
+        var list = new List<(string Url, bool IsProxy)>();
         var baseUrl = runtime.Client.BaseUrl;
-        if (string.IsNullOrWhiteSpace(baseUrl))
-            throw new InvalidOperationException("openlist.url 未配置");
-        var encoded = string.Join('/', normalized.TrimStart('/')
-            .Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .Select(Uri.EscapeDataString));
-        var url = $"{baseUrl}/p/{encoded}";
-        if (!string.IsNullOrWhiteSpace(m.Sign))
-            url += $"?sign={Uri.EscapeDataString(m.Sign)}";
-        return url;
+        if (!string.IsNullOrWhiteSpace(baseUrl))
+        {
+            var encoded = string.Join('/', normalized.TrimStart('/')
+                .Split('/', StringSplitOptions.RemoveEmptyEntries)
+                .Select(Uri.EscapeDataString));
+            var proxyUrl = $"{baseUrl}/p/{encoded}";
+            if (!string.IsNullOrWhiteSpace(m.Sign))
+                proxyUrl += $"?sign={Uri.EscapeDataString(m.Sign)}";
+            list.Add((proxyUrl, true));
+        }
+
+        if (!string.IsNullOrWhiteSpace(m.RawUrl))
+        {
+            var rawUrl = m.RawUrl.StartsWith('/') && !string.IsNullOrWhiteSpace(baseUrl)
+                ? baseUrl + m.RawUrl
+                : m.RawUrl;
+            if (Uri.TryCreate(rawUrl, UriKind.Absolute, out _) &&
+                !list.Any(x => string.Equals(x.Url, rawUrl, StringComparison.Ordinal)))
+            {
+                list.Add((rawUrl, false));
+            }
+        }
+
+        if (list.Count == 0)
+            throw new InvalidOperationException("openlist.url 未配置且未返回有效直链");
+        return list;
     }
 
-    HttpRequestMessage BuildUpstreamRequest(OpenListFileMeta m)
+    HttpRequestMessage BuildUpstreamRequest(string targetUrl, OpenListFileMeta m, bool isProxy)
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, BuildTargetUrl(m));
+        var req = new HttpRequestMessage(HttpMethod.Get, targetUrl);
         if (ctx.Request.Headers.TryGetValue("Range", out var rangeVal) && !string.IsNullOrWhiteSpace(rangeVal))
             req.Headers.TryAddWithoutValidation("Range", rangeVal.ToArray());
         if (ctx.Request.Headers.TryGetValue("If-Range", out var ifRangeVal) && !string.IsNullOrWhiteSpace(ifRangeVal))
             req.Headers.TryAddWithoutValidation("If-Range", ifRangeVal.ToArray());
-        foreach (var kv in m.Headers)
+
+        var hasUa = false;
+        if (!isProxy)
         {
-            if (string.Equals(kv.Key, "Host", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(kv.Key, "Content-Length", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(kv.Key, "Range", StringComparison.OrdinalIgnoreCase))
-                continue;
-            req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            foreach (var kv in m.Headers)
+            {
+                if (string.Equals(kv.Key, "Host", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(kv.Key, "Content-Length", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(kv.Key, "Range", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.Equals(kv.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
+                    hasUa = true;
+                req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            }
         }
+
+        if (!hasUa)
+        {
+            var ua = ctx.Request.Headers.TryGetValue("User-Agent", out var reqUa) && !string.IsNullOrWhiteSpace(reqUa)
+                ? reqUa.ToString()
+                : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+            req.Headers.TryAddWithoutValidation("User-Agent", ua);
+        }
+
         return req;
+    }
+
+    async Task<(HttpResponseMessage? Resp, string? LastError)> TryOpenUpstreamAsync(OpenListFileMeta m)
+    {
+        string? lastErr = null;
+        foreach (var (url, isProxy) in BuildCandidateUrls(m))
+        {
+            try
+            {
+                using var req = BuildUpstreamRequest(url, m, isProxy);
+                var resp = await streamHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode)
+                    return (resp, null);
+                lastErr = $"HTTP {(int)resp.StatusCode} ({(isProxy ? "openlist-proxy" : "raw-url")})";
+                resp.Dispose();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastErr = $"{(isProxy ? "openlist-proxy" : "raw-url")}: {ex.Message}";
+            }
+        }
+        return (null, lastErr);
     }
 
     HttpResponseMessage? upstream = null;
     try
     {
-        using (var req1 = BuildUpstreamRequest(meta))
-        {
-            upstream = await streamHttp.SendAsync(req1, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        }
+        string? lastErr;
+        (upstream, lastErr) = await TryOpenUpstreamAsync(meta).ConfigureAwait(false);
 
-        if ((upstream.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
-             upstream.StatusCode == System.Net.HttpStatusCode.Forbidden) && fromCache)
+        if (upstream == null && fromCache)
         {
-            upstream.Dispose();
-            upstream = null;
             fileMetaCache.TryRemove(normalized, out _);
             (meta, _) = await ResolveMetaAsync(forceRefresh: true).ConfigureAwait(false);
-            using var req2 = BuildUpstreamRequest(meta);
-            upstream = await streamHttp.SendAsync(req2, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            (upstream, lastErr) = await TryOpenUpstreamAsync(meta).ConfigureAwait(false);
+        }
+
+        if (upstream == null)
+        {
+            runtime.Logger.Warn($"视频预览流读取失败: {normalized} | provider={meta.Provider} | {lastErr}");
+            return Results.Json(
+                new { ok = false, message = $"无法读取视频流（{lastErr ?? "上游无响应"}）" },
+                JsonFile.Options,
+                statusCode: StatusCodes.Status502BadGateway);
         }
 
         ctx.Response.StatusCode = (int)upstream.StatusCode;

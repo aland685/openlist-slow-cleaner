@@ -325,7 +325,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
         </div>
       </div>
       <div class="topbar-right">
-        <span id="versionBadge" class="chip">v3.1.0</span>
+        <span id="versionBadge" class="chip">v3.1.1</span>
         <span id="userBadge" class="chip">未登录</span>
         <span id="targetBadge" class="chip">未配置地址</span>
         <span id="phaseBadge" class="chip">启动中</span>
@@ -527,7 +527,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
       </section>
       </div>
 
-      <footer>OpenList 慢速清理 <span id="footerVersion">v3.1.0</span> · 低频 · 慢速 · 可恢复 · 默认只读。删除前请确认队列与快照。</footer>
+      <footer>OpenList 慢速清理 <span id="footerVersion">v3.1.1</span> · 低频 · 慢速 · 可恢复 · 默认只读。删除前请确认队列与快照。</footer>
     </main>
   </div>
 </div>
@@ -767,6 +767,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:20px;border-t
     </div>
     <div class="dialog-foot">
       <button class="btn ghost" onclick="testConnection()">测试连接</button>
+      <button class="btn ghost" onclick="resetConfigDefaults()">恢复默认设置</button>
       <span class="spacer"></span>
       <button class="btn ghost" onclick="closeSettings()">取消</button>
       <button class="btn primary" onclick="saveConfig()">保存并应用</button>
@@ -1276,11 +1277,31 @@ async function skipFromPreview(){
   const skipped = await skipQueueItem(currentPreviewPath);
   if(skipped) closePreview();
 }
-$('previewVideo').addEventListener('error', () => {
+$('previewVideo').addEventListener('error', async () => {
   if(!currentPreviewPath) return;
+  const path = currentPreviewPath;
+  const streamUrl = '/api/fs/stream?path=' + encodeURIComponent(path);
   const errEl = $('previewError');
-  errEl.textContent = '浏览器无法直接播放此视频格式或读取流失败，可点击下方「下载视频」使用本地播放器查看。';
+  errEl.textContent = '正在诊断播放失败原因…';
   errEl.classList.remove('hidden');
+  try{
+    const r = await fetch(streamUrl, { headers: { Range: 'bytes=0-0' } });
+    if(currentPreviewPath !== path) return;
+    if(!r.ok){
+      let detail = r.statusText || '';
+      try{
+        const j = await r.json();
+        if(j && j.message) detail = j.message;
+      }catch(_){}
+      errEl.textContent = `读取视频流失败（HTTP ${r.status}）：${detail}。可点击下方「下载视频」重试。`;
+      return;
+    }
+    const ct = r.headers.get('content-type') || '未知';
+    errEl.textContent = `视频流读取正常（${ct}），但当前浏览器不支持此视频编码或封装格式（如 H.265/HEVC、MKV、AVI 等），请点击下方「下载视频」用本地播放器查看。`;
+  }catch(e){
+    if(currentPreviewPath !== path) return;
+    errEl.textContent = '读取视频流网络异常：' + e.message;
+  }
 });
 
 /* ---------- settings ---------- */
@@ -1440,6 +1461,29 @@ async function testConnection(){
   }catch(e){
     setCfgResult('测试失败：' + e.message, 'bad');
     toast('测试失败：' + e.message, 'bad');
+  }
+}
+
+async function resetConfigDefaults(){
+  const ok = await confirmDialog(
+    '将扫描参数、删除节奏与上限、识别阈值、文件名净化规则恢复为默认设置？\n（保留 OpenList 地址、账号、密码和根路径，删除开关将重置为关闭）',
+    {title:'恢复默认设置', okText:'恢复默认', danger:true}
+  );
+  if(!ok) return;
+  setCfgResult('正在恢复默认设置…', '');
+  try{
+    const r = await api('/api/config/reset', {method:'POST'});
+    setCfgResult(r.message, r.ok ? 'ok' : 'bad');
+    toast(r.message, r.ok ? 'ok' : 'bad');
+    if(r.ok){
+      lastConfig = r.config;
+      await openSettings(document.querySelector('.settings-tab.active')?.dataset.tab || 'conn');
+      await refresh();
+      if($('view-rename').classList.contains('active')) await loadRenameView();
+    }
+  }catch(e){
+    setCfgResult('恢复默认失败：' + e.message, 'bad');
+    toast('恢复默认失败：' + e.message, 'bad');
   }
 }
 
